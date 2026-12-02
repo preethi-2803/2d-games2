@@ -276,12 +276,98 @@ function normalizeConfiguredConstraint(descriptor) {
   }
 }
 
+/**
+ * Track the latest monochord evaluation result and per-tick matched-target changes
+ * using reusable collections to avoid per-frame allocations.
+ */
+export function createMonochordEvaluationTracker() {
+  const prevMatchedIds = new Set();
+  const matchedTargetIds = new Set();
+  const newlyMatchedTargetIds = [];
+  const newlyUnmatchedTargetIds = [];
+
+  const state = {
+    hasEvaluated: false,
+    evaluationCount: 0,
+    result: null,
+    totalTargets: 0,
+    matchedTargets: 0,
+    allMatched: false,
+    changed: false,
+    matchedTargetIds,
+    newlyMatchedTargetIds,
+    newlyUnmatchedTargetIds
+  };
+
+  const reset = () => {
+    prevMatchedIds.clear();
+    matchedTargetIds.clear();
+    newlyMatchedTargetIds.length = 0;
+    newlyUnmatchedTargetIds.length = 0;
+    state.hasEvaluated = false;
+    state.evaluationCount = 0;
+    state.result = null;
+    state.totalTargets = 0;
+    state.matchedTargets = 0;
+    state.allMatched = false;
+    state.changed = false;
+  };
+
+  const record = (evaluationResult) => {
+    prevMatchedIds.clear();
+    for (const id of matchedTargetIds) {
+      prevMatchedIds.add(id);
+    }
+
+    matchedTargetIds.clear();
+    newlyMatchedTargetIds.length = 0;
+    newlyUnmatchedTargetIds.length = 0;
+
+    const strings = evaluationResult.strings;
+    for (let i = 0; i < strings.length; i += 1) {
+      const targets = strings[i].targets;
+      for (let j = 0; j < targets.length; j += 1) {
+        const target = targets[j];
+        if (target.matched) {
+          matchedTargetIds.add(target.targetId);
+          if (!prevMatchedIds.has(target.targetId)) {
+            newlyMatchedTargetIds.push(target.targetId);
+          }
+        }
+      }
+    }
+
+    for (const prevId of prevMatchedIds) {
+      if (!matchedTargetIds.has(prevId)) {
+        newlyUnmatchedTargetIds.push(prevId);
+      }
+    }
+
+    state.hasEvaluated = true;
+    state.evaluationCount += 1;
+    state.result = evaluationResult;
+    state.totalTargets = evaluationResult.totalTargets;
+    state.matchedTargets = evaluationResult.matchedTargets;
+    state.allMatched = evaluationResult.allMatched;
+    state.changed =
+      newlyMatchedTargetIds.length > 0 || newlyUnmatchedTargetIds.length > 0;
+
+    return state;
+  };
+
+  return {
+    state,
+    reset,
+    record
+  };
+}
+
 let hasBootstrapped = false;
 
 /**
  * Bootstrap the Canvas stage, state machine, UI controls, and fixed-timestep game loop.
  */
-function bootstrap() {
+export function bootstrap() {
   if (hasBootstrapped) {
     return;
   }
@@ -345,14 +431,27 @@ function bootstrap() {
   });
 
   const monochordSystem = createMonochordSystem();
+  const evaluationTracker = createMonochordEvaluationTracker();
+  const activeEvaluationOptions = {
+    contactPadding: 0,
+    includeStatic: true
+  };
   stateMachine.runtime.monochord = monochordSystem;
+  stateMachine.runtime.evaluation = evaluationTracker.state;
   stateMachine.registerResetHandler("monochord", ({ runtime }) => {
     monochordSystem.clear();
+    evaluationTracker.reset();
+    activeEvaluationOptions.contactPadding = 0;
+    activeEvaluationOptions.includeStatic = true;
     runtime.monochord = monochordSystem;
+    runtime.evaluation = evaluationTracker.state;
   });
 
   applyLevelConfig = (level) => {
     const config = getLevelConfigForLevel(level);
+    evaluationTracker.reset();
+    activeEvaluationOptions.contactPadding = config.evaluation.contactPadding;
+    activeEvaluationOptions.includeStatic = config.evaluation.includeStatic;
     for (const shardConfig of config.shards) {
       const shard = createShard(shardConfig);
       shardManager.addShard(shard);
@@ -402,6 +501,9 @@ function bootstrap() {
     }
     physicsWorld.step(deltaTime);
     constraintRegistry.applyAll();
+    evaluationTracker.record(
+      monochordSystem.evaluate(shardManager, activeEvaluationOptions)
+    );
   };
 
   /**
@@ -453,8 +555,11 @@ function bootstrap() {
     constraintRegistry,
     shardManager,
     dragController,
-    monochordSystem
+    monochordSystem,
+    evaluationState: evaluationTracker.state
   };
 }
 
-bootstrap();
+if (typeof document !== "undefined") {
+  bootstrap();
+}
