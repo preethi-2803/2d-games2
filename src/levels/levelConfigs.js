@@ -2,6 +2,7 @@ import { TOTAL_LEVELS } from "../core/gameState.js";
 import { RATIO_MODES } from "../entities/monochord.js";
 import { BODY_TYPES } from "../physics/physicsBody.js";
 import { SHAPE_TYPES } from "../physics/collision.js";
+import { CONSTRAINT_TYPES } from "../physics/constraints.js";
 
 const SHARD_VISUALS = Object.freeze({
   RUBY: Object.freeze({
@@ -78,6 +79,44 @@ function createStringDescriptor({ id, x1, y1, x2, y2, tolerance, targets }) {
   });
 }
 
+function horizontalConstraint(y, minX, maxX) {
+  return Object.freeze({
+    type: "horizontal",
+    y,
+    minX,
+    maxX
+  });
+}
+
+function verticalConstraint(x, minY, maxY) {
+  return Object.freeze({
+    type: "vertical",
+    x,
+    minY,
+    maxY
+  });
+}
+
+function lineConstraint(originX, originY, axisX, axisY, minExtent, maxExtent) {
+  return Object.freeze({
+    type: CONSTRAINT_TYPES.LINE,
+    origin: Object.freeze({ x: originX, y: originY }),
+    axis: Object.freeze({ x: axisX, y: axisY }),
+    minExtent,
+    maxExtent
+  });
+}
+
+function boxConstraint(minX, maxX, minY, maxY) {
+  return Object.freeze({
+    type: CONSTRAINT_TYPES.BOX,
+    minX,
+    maxX,
+    minY,
+    maxY
+  });
+}
+
 function createShardDescriptor({
   id,
   shape,
@@ -87,7 +126,8 @@ function createShardDescriptor({
   linearDamping,
   isStatic = false,
   restitution = 0.1,
-  visual
+  visual,
+  constraint
 }) {
   const descriptor = {
     id,
@@ -104,6 +144,9 @@ function createShardDescriptor({
   };
   if (!isStatic) {
     descriptor.mass = mass;
+    if (constraint !== undefined) {
+      descriptor.constraint = constraint;
+    }
   }
   return Object.freeze(descriptor);
 }
@@ -117,7 +160,8 @@ function createCircleShardDescriptor({
   linearDamping = 6,
   isStatic = false,
   restitution = 0.1,
-  visual = SHARD_VISUALS.RUBY
+  visual = SHARD_VISUALS.RUBY,
+  constraint
 }) {
   return createShardDescriptor({
     id,
@@ -128,7 +172,8 @@ function createCircleShardDescriptor({
     linearDamping,
     isStatic,
     restitution,
-    visual
+    visual,
+    constraint
   });
 }
 
@@ -142,7 +187,8 @@ function createAabbShardDescriptor({
   linearDamping = 6.5,
   isStatic = false,
   restitution = 0.1,
-  visual = SHARD_VISUALS.SAPPHIRE
+  visual = SHARD_VISUALS.SAPPHIRE,
+  constraint
 }) {
   return createShardDescriptor({
     id,
@@ -153,7 +199,8 @@ function createAabbShardDescriptor({
     linearDamping,
     isStatic,
     restitution,
-    visual
+    visual,
+    constraint
   });
 }
 
@@ -189,6 +236,19 @@ function cloneTargetDescriptor(target) {
   return cloned;
 }
 
+function cloneConstraintDescriptor(constraint) {
+  if (constraint.type === CONSTRAINT_TYPES.LINE) {
+    return {
+      type: CONSTRAINT_TYPES.LINE,
+      origin: { x: constraint.origin.x, y: constraint.origin.y },
+      axis: { x: constraint.axis.x, y: constraint.axis.y },
+      minExtent: constraint.minExtent,
+      maxExtent: constraint.maxExtent
+    };
+  }
+  return { ...constraint };
+}
+
 function cloneShardDescriptor(shard) {
   const cloned = {
     id: shard.id,
@@ -205,6 +265,9 @@ function cloneShardDescriptor(shard) {
   };
   if (shard.mass !== undefined) {
     cloned.mass = shard.mass;
+  }
+  if (shard.constraint !== undefined) {
+    cloned.constraint = cloneConstraintDescriptor(shard.constraint);
   }
   return cloned;
 }
@@ -256,7 +319,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 18,
         mass: 1,
         linearDamping: 6,
-        visual: SHARD_VISUALS.RUBY
+        visual: SHARD_VISUALS.RUBY,
+        constraint: horizontalConstraint(360, 358, 922)
       })
     ],
     evaluation: {
@@ -297,7 +361,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 17,
         mass: 1,
         linearDamping: 6,
-        visual: SHARD_VISUALS.SAPPHIRE
+        visual: SHARD_VISUALS.SAPPHIRE,
+        constraint: horizontalConstraint(270, 397, 883)
       }),
       createCircleShardDescriptor({
         id: "l2-shard-2",
@@ -306,7 +371,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 17,
         mass: 1,
         linearDamping: 6,
-        visual: SHARD_VISUALS.EMERALD
+        visual: SHARD_VISUALS.EMERALD,
+        constraint: horizontalConstraint(450, 397, 883)
       })
     ],
     evaluation: {
@@ -339,7 +405,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         height: 30,
         mass: 1.2,
         linearDamping: 6.5,
-        visual: SHARD_VISUALS.AMBER
+        visual: SHARD_VISUALS.AMBER,
+        constraint: lineConstraint(380, 260, 380, 220, 30, 409)
       }),
       createCircleShardDescriptor({
         id: "l3-shard-anchor",
@@ -397,7 +464,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 16,
         mass: 1,
         linearDamping: 6,
-        visual: SHARD_VISUALS.SAPPHIRE
+        visual: SHARD_VISUALS.SAPPHIRE,
+        constraint: horizontalConstraint(360, 366, 519)
       }),
       createAabbShardDescriptor({
         id: "l4-shard-2",
@@ -407,7 +475,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         height: 28,
         mass: 1.15,
         linearDamping: 6.5,
-        visual: SHARD_VISUALS.EMERALD
+        visual: SHARD_VISUALS.EMERALD,
+        constraint: boxConstraint(564, 916, 244, 346)
       }),
       createCircleShardDescriptor({
         id: "l4-shard-3",
@@ -416,7 +485,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 16,
         mass: 1,
         linearDamping: 6,
-        visual: SHARD_VISUALS.GOLD
+        visual: SHARD_VISUALS.GOLD,
+        constraint: boxConstraint(566, 914, 376, 474)
       }),
       createAabbShardDescriptor({
         id: "l4-shard-gate",
@@ -478,7 +548,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 15,
         mass: 1,
         linearDamping: 6,
-        visual: SHARD_VISUALS.GOLD
+        visual: SHARD_VISUALS.GOLD,
+        constraint: horizontalConstraint(360, 385, 895)
       }),
       createCircleShardDescriptor({
         id: "l5-shard-2",
@@ -487,7 +558,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 15,
         mass: 1,
         linearDamping: 6,
-        visual: SHARD_VISUALS.RUBY
+        visual: SHARD_VISUALS.RUBY,
+        constraint: horizontalConstraint(360, 385, 895)
       }),
       createAabbShardDescriptor({
         id: "l5-shard-3",
@@ -497,7 +569,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         height: 28,
         mass: 1.2,
         linearDamping: 6.5,
-        visual: SHARD_VISUALS.SAPPHIRE
+        visual: SHARD_VISUALS.SAPPHIRE,
+        constraint: lineConstraint(510, 585, 260, -450, 28, 491)
       }),
       createAabbShardDescriptor({
         id: "l5-shard-4",
@@ -507,7 +580,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         height: 28,
         mass: 1.2,
         linearDamping: 6.5,
-        visual: SHARD_VISUALS.GOLD
+        visual: SHARD_VISUALS.GOLD,
+        constraint: lineConstraint(510, 135, 260, 450, 28, 491)
       })
     ],
     evaluation: {
@@ -563,7 +637,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 15,
         mass: 1,
         linearDamping: 6,
-        visual: SHARD_VISUALS.AMETHYST
+        visual: SHARD_VISUALS.AMETHYST,
+        constraint: lineConstraint(860, 210, -440, 280, 15, 506)
       }),
       createCircleShardDescriptor({
         id: "l6-shard-2",
@@ -572,7 +647,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 15,
         mass: 1,
         linearDamping: 6,
-        visual: SHARD_VISUALS.AMBER
+        visual: SHARD_VISUALS.AMBER,
+        constraint: lineConstraint(860, 210, -440, 280, 15, 506)
       }),
       createAabbShardDescriptor({
         id: "l6-shard-3",
@@ -582,7 +658,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         height: 26,
         mass: 1.25,
         linearDamping: 6.5,
-        visual: SHARD_VISUALS.EMERALD
+        visual: SHARD_VISUALS.EMERALD,
+        constraint: verticalConstraint(650, 163, 557)
       }),
       createCircleShardDescriptor({
         id: "l6-shard-4",
@@ -591,7 +668,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 15,
         mass: 1,
         linearDamping: 6,
-        visual: SHARD_VISUALS.RUBY
+        visual: SHARD_VISUALS.RUBY,
+        constraint: horizontalConstraint(520, 445, 865)
       }),
       createCircleShardDescriptor({
         id: "l6-shard-5",
@@ -600,7 +678,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 15,
         mass: 1,
         linearDamping: 6,
-        visual: SHARD_VISUALS.AMETHYST
+        visual: SHARD_VISUALS.AMETHYST,
+        constraint: horizontalConstraint(520, 445, 865)
       }),
       createAabbShardDescriptor({
         id: "l6-shard-anchor",
@@ -674,7 +753,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 15,
         mass: 1,
         linearDamping: 6,
-        visual: SHARD_VISUALS.RUBY
+        visual: SHARD_VISUALS.RUBY,
+        constraint: horizontalConstraint(360, 365, 915)
       }),
       createCircleShardDescriptor({
         id: "l7-shard-2",
@@ -683,7 +763,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 15,
         mass: 1,
         linearDamping: 6,
-        visual: SHARD_VISUALS.SAPPHIRE
+        visual: SHARD_VISUALS.SAPPHIRE,
+        constraint: horizontalConstraint(360, 365, 915)
       }),
       createAabbShardDescriptor({
         id: "l7-shard-3",
@@ -693,7 +774,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         height: 26,
         mass: 1.2,
         linearDamping: 6.5,
-        visual: SHARD_VISUALS.GOLD
+        visual: SHARD_VISUALS.GOLD,
+        constraint: verticalConstraint(640, 123, 597)
       }),
       createAabbShardDescriptor({
         id: "l7-shard-4",
@@ -703,7 +785,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         height: 26,
         mass: 1.2,
         linearDamping: 6.5,
-        visual: SHARD_VISUALS.EMERALD
+        visual: SHARD_VISUALS.EMERALD,
+        constraint: verticalConstraint(640, 123, 597)
       }),
       createCircleShardDescriptor({
         id: "l7-shard-5",
@@ -712,7 +795,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 14,
         mass: 1.1,
         linearDamping: 6.2,
-        visual: SHARD_VISUALS.AMETHYST
+        visual: SHARD_VISUALS.AMETHYST,
+        constraint: lineConstraint(445, 165, 390, 390, 14, 537)
       }),
       createCircleShardDescriptor({
         id: "l7-shard-6",
@@ -721,7 +805,8 @@ export const LEVEL_CONFIGS = Object.freeze([
         radius: 14,
         mass: 1.1,
         linearDamping: 6.2,
-        visual: SHARD_VISUALS.AMBER
+        visual: SHARD_VISUALS.AMBER,
+        constraint: lineConstraint(445, 555, 390, -390, 14, 537)
       }),
       createAabbShardDescriptor({
         id: "l7-shard-core",

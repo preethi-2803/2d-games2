@@ -9,7 +9,30 @@ import { createShard } from "./src/entities/shard.js";
 import { createShardManager } from "./src/entities/shardManager.js";
 import { createMonochordString } from "./src/entities/monochord.js";
 import { createMonochordSystem } from "./src/entities/monochordSystem.js";
+import {
+  CONSTRAINT_TYPES,
+  createBoxConstraint,
+  createConstraintRegistry,
+  createHorizontalConstraint,
+  createLineConstraint,
+  createVerticalConstraint
+} from "./src/physics/constraints.js";
 import { LEVEL_CONFIGS, getLevelConfigForLevel } from "./src/levels/levelConfigs.js";
+
+function buildConstraint(descriptor) {
+  switch (descriptor.type) {
+    case CONSTRAINT_TYPES.LINE:
+      return createLineConstraint(descriptor);
+    case CONSTRAINT_TYPES.BOX:
+      return createBoxConstraint(descriptor);
+    case "horizontal":
+      return createHorizontalConstraint(descriptor);
+    case "vertical":
+      return createVerticalConstraint(descriptor);
+    default:
+      throw new RangeError(`Unexpected constraint type: ${String(descriptor.type)}`);
+  }
+}
 
 function pointMatchesSegmentEndpoints(str, channel) {
   const sameOrder =
@@ -75,6 +98,9 @@ test("returned configs are defensively copied against nested mutations", () => {
   copyA.shards[0].position.y = -500;
   copyA.shards[0].shape.radius = 999;
   copyA.shards[0].visual.fillColor = "red";
+  copyA.shards[0].constraint.minX = -999;
+  copyA.shards[2].constraint.origin.x = -999;
+  copyA.shards[2].constraint.axis.y = 999;
   copyA.evaluation.contactPadding = 999;
   copyA.evaluation.includeStatic = true;
 
@@ -86,6 +112,9 @@ test("returned configs are defensively copied against nested mutations", () => {
   assert.equal(copyB.shards[0].position.y, 360);
   assert.equal(copyB.shards[0].shape.radius, 15);
   assert.notEqual(copyB.shards[0].visual.fillColor, "red");
+  assert.equal(copyB.shards[0].constraint.minX, 385);
+  assert.equal(copyB.shards[2].constraint.origin.x, 510);
+  assert.equal(copyB.shards[2].constraint.axis.y, -450);
   assert.equal(copyB.evaluation.contactPadding, 2);
   assert.equal(copyB.evaluation.includeStatic, false);
   assert.deepEqual(copyB, LEVEL_CONFIGS[4]);
@@ -192,4 +221,152 @@ test("all seven configs instantiate cleanly with createShard, createMonochordStr
     const solvedEval = monochordSystem.evaluate(shardManager, config.evaluation);
     assert.equal(solvedEval.allMatched, true, `Level ${level} should be solvable at target points`);
   }
+});
+
+test("all dynamic shards define valid channel-aligned constraints while static shards remain unconstrained", () => {
+  const seenTypes = new Set();
+
+  for (let level = 1; level <= TOTAL_LEVELS; level += 1) {
+    const config = getLevelConfigForLevel(level);
+    const layout = getRoseWindowLayoutForLevel(level);
+    const physicsWorld = createPhysicsWorld();
+    const shardManager = createShardManager({ physicsWorld });
+    const constraintRegistry = createConstraintRegistry();
+    const monochordSystem = createMonochordSystem();
+
+    for (const strConfig of config.strings) {
+      monochordSystem.addString(createMonochordString(strConfig));
+    }
+
+    const dynamicShards = [];
+    for (const shardConfig of config.shards) {
+      const shard = createShard(shardConfig);
+      shardManager.addShard(shard);
+
+      if (shardConfig.isStatic) {
+        assert.equal(
+          shardConfig.constraint,
+          undefined,
+          `Static shard "${shardConfig.id}" must not define a movement constraint`
+        );
+        continue;
+      }
+
+      assert.ok(
+        shardConfig.constraint && typeof shardConfig.constraint === "object",
+        `Dynamic shard "${shardConfig.id}" must define a movement constraint`
+      );
+      seenTypes.add(shardConfig.constraint.type);
+
+      const built = buildConstraint(shardConfig.constraint);
+      constraintRegistry.bindBody(shard.body, built);
+      assert.equal(constraintRegistry.hasBody(shard.body), true);
+      dynamicShards.push({ shard, shardConfig, built });
+    }
+
+    // Verify constrained region allows movement, stays inside 1280x720 with shard dimensions,
+    // and aligns within the rose-window channel envelope.
+    const halfSize = (shape) =>
+      shape.type === "circle"
+        ? { hx: shape.radius, hy: shape.radius }
+        : { hx: shape.width * 0.5, hy: shape.height * 0.5 };
+
+    for (const { shard, shardConfig, built } of dynamicShards) {
+      const { hx, hy } = halfSize(shardConfig.shape);
+
+      if (built.type === CONSTRAINT_TYPES.LINE) {
+        const minPoint = {
+          x: built.origin.x + built.axis.x * built.minExtent,
+          y: built.origin.y + built.axis.y * built.minExtent
+        };
+        const maxPoint = {
+          x: built.origin.x + built.axis.x * built.maxExtent,
+          y: built.origin.y + built.axis.y * built.maxExtent
+        };
+        assert.ok(built.maxExtent > built.minExtent);
+
+        // Verify starting position lies cleanly within allowed extent interval
+        const relStartX = shardConfig.position.x - built.origin.x;
+        const relStartY = shardConfig.position.y - built.origin.y;
+        const startExtent = relStartX * built.axis.x + relStartY * built.axis.y;
+        assert.ok(startExtent >= built.minExtent && startExtent <= built.maxExtent);
+
+        shard.body.setPosition({
+          x: built.origin.x + built.axis.x * (built.minExtent - 500),
+          y: built.origin.y + built.axis.y * (built.minExtent - 500)
+        });
+        constraintRegistry.applyAll();
+        assert.ok(Math.hypot(shard.body.position.x - minPoint.x, shard.body.position.y - minPoint.y) < 1e-6);
+
+        shard.body.setPosition({
+          x: built.origin.x + built.axis.x * (built.maxExtent + 500),
+          y: built.origin.y + built.axis.y * (built.maxExtent + 500)
+        });
+        constraintRegistry.applyAll();
+        assert.ok(Math.hypot(shard.body.position.x - maxPoint.x, shard.body.position.y - maxPoint.y) < 1e-6);
+
+        const midPoint = {
+          x: (minPoint.x + maxPoint.x) * 0.5,
+          y: (minPoint.y + maxPoint.y) * 0.5
+        };
+        shard.body.setPosition(midPoint);
+        const midResult = constraintRegistry.applyAll();
+        assert.ok(midResult.bodyCount >= 1);
+        assert.ok(Math.hypot(shard.body.position.x - midPoint.x, shard.body.position.y - midPoint.y) < 1e-6);
+
+        for (const p of [minPoint, maxPoint]) {
+          assert.ok(p.x - hx >= 0 && p.x + hx <= DEFAULT_WORLD_WIDTH);
+          assert.ok(p.y - hy >= 0 && p.y + hy <= DEFAULT_WORLD_HEIGHT);
+          const onMatchingChannel = layout.channels.some((ch) => {
+            if (ch.kind !== "line") {
+              return false;
+            }
+            const dx = ch.end.x - ch.start.x;
+            const dy = ch.end.y - ch.start.y;
+            const lenSq = dx * dx + dy * dy;
+            const t = ((p.x - ch.start.x) * dx + (p.y - ch.start.y) * dy) / lenSq;
+            const projX = ch.start.x + t * dx;
+            const projY = ch.start.y + t * dy;
+            return t >= -1e-6 && t <= 1 + 1e-6 && Math.hypot(p.x - projX, p.y - projY) <= 1e-6;
+          });
+          assert.equal(onMatchingChannel, true, `Constraint endpoints for "${shardConfig.id}" align with a line channel`);
+        }
+      } else if (built.type === CONSTRAINT_TYPES.BOX) {
+        assert.ok(built.maxX > built.minX && built.maxY > built.minY);
+        assert.ok(built.minX - hx >= 0 && built.maxX + hx <= DEFAULT_WORLD_WIDTH);
+        assert.ok(built.minY - hy >= 0 && built.maxY + hy <= DEFAULT_WORLD_HEIGHT);
+
+        shard.body.setPosition({ x: built.minX - 200, y: built.minY - 200 });
+        constraintRegistry.applyAll();
+        assert.deepEqual(shard.body.position, { x: built.minX, y: built.minY });
+
+        shard.body.setPosition({ x: built.maxX + 200, y: built.maxY + 200 });
+        constraintRegistry.applyAll();
+        assert.deepEqual(shard.body.position, { x: built.maxX, y: built.maxY });
+      }
+    }
+
+    // Verify all ratio targets remain reachable under constraint enforcement
+    const targetPoints = [];
+    for (const str of monochordSystem.getStrings()) {
+      for (const target of str.targets) {
+        targetPoints.push(str.getPointAtRatio(target.targetRatio));
+      }
+    }
+    for (let i = 0; i < targetPoints.length; i += 1) {
+      dynamicShards[i].shard.body.setPosition(targetPoints[i]);
+    }
+    constraintRegistry.applyAll();
+    const solvedUnderConstraints = monochordSystem.evaluate(shardManager, config.evaluation);
+    assert.equal(
+      solvedUnderConstraints.allMatched,
+      true,
+      `Level ${level} must remain solvable after constraintRegistry.applyAll()`
+    );
+  }
+
+  assert.equal(seenTypes.has("horizontal"), true);
+  assert.equal(seenTypes.has("vertical"), true);
+  assert.equal(seenTypes.has("line"), true);
+  assert.equal(seenTypes.has("box"), true);
 });
