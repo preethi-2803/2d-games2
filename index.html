@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>G1648 – Kaleido Monochord</title>
+    <link rel="stylesheet" href="./styles/main.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="site-header">
+        <div class="header-emblem" aria-hidden="true"></div>
+        <div class="header-text">
+          <h1 class="game-title">G1648 – Kaleido Monochord</h1>
+          <p id="state-status" class="game-subtitle" aria-live="polite">State: MENU</p>
+        </div>
+        <nav class="control-bar" aria-label="Game state controls">
+          <button id="btn-start" type="button" class="control-btn control-btn--primary">
+            Start Game
+          </button>
+          <button id="btn-restart" type="button" class="control-btn">
+            Restart
+          </button>
+          <button id="btn-next" type="button" class="control-btn control-btn--primary">
+            Continue / Next Level
+          </button>
+          <button id="btn-menu" type="button" class="control-btn">
+            Return to Menu
+          </button>
+        </nav>
+      </header>
+
+      <main class="stage-wrapper">
+        <div id="game-stage" class="game-stage">
+          <canvas
+            id="game-canvas"
+            aria-label="Kaleido Monochord rose-window calibration canvas"
+          ></canvas>
+        </div>
+      </main>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
