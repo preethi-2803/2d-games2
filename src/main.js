@@ -1,6 +1,7 @@
 import { createGameLoop } from "./core/gameLoop.js";
 import { createGameStateMachine, GAME_STATES } from "./core/gameState.js";
 import { createInputManager } from "./core/inputManager.js";
+import { createViewport } from "./render/viewport.js";
 
 const STAINED_GLASS_PALETTE = [
   "rgba(196, 54, 88, 0.62)",
@@ -223,8 +224,9 @@ function drawStateOverlay(ctx, width, height, snapshot) {
 /**
  * Initialize the responsive DPR-aware Canvas stage and observe size/DPR changes.
  * @param {() => void} onStageResize Callback invoked when stage metrics change
+ * @param {ReturnType<typeof createViewport> | null} [viewport=null] Optional viewport coordinator
  */
-function initCanvasStage(onStageResize) {
+function initCanvasStage(onStageResize, viewport = null) {
   const stage = document.getElementById("game-stage");
   const canvas = document.getElementById("game-canvas");
 
@@ -249,8 +251,13 @@ function initCanvasStage(onStageResize) {
     const cssHeight = Math.max(1, rect.height);
     const dpr = Math.max(1, window.devicePixelRatio || 1);
 
-    const backingWidth = Math.round(cssWidth * dpr);
-    const backingHeight = Math.round(cssHeight * dpr);
+    const viewportMetrics = viewport ? viewport.resize(cssWidth, cssHeight, dpr) : null;
+    const backingWidth = viewportMetrics
+      ? viewportMetrics.backingWidth
+      : Math.round(cssWidth * dpr);
+    const backingHeight = viewportMetrics
+      ? viewportMetrics.backingHeight
+      : Math.round(cssHeight * dpr);
 
     if (canvas.width !== backingWidth || canvas.height !== backingHeight) {
       canvas.width = backingWidth;
@@ -381,6 +388,7 @@ function bootstrap() {
   let loop = null;
   let inputManager = null;
   let syncControls = () => {};
+  const viewport = createViewport();
 
   const stateMachine = createGameStateMachine({
     onChange: (snapshot) => {
@@ -411,7 +419,7 @@ function bootstrap() {
       return;
     }
     const { width, height, dpr } = stageRef.syncSize();
-    stageRef.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    viewport.applyScreenTransform(stageRef.ctx);
     drawCalibrationFrame(stageRef.ctx, width, height, dpr);
     drawStateOverlay(stageRef.ctx, width, height, stateMachine.getSnapshot());
   };
@@ -419,7 +427,7 @@ function bootstrap() {
   stageRef = initCanvasStage(() => {
     const alpha = loop ? loop.interpolationAlpha : 0;
     render(alpha);
-  });
+  }, viewport);
 
   inputManager = createInputManager({
     canvas: stageRef.canvas
