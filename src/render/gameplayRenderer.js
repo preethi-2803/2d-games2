@@ -1,7 +1,9 @@
 const STRING_HALO_UNALIGNED = "rgba(140, 198, 255, 0.16)";
 const STRING_HALO_ALIGNED = "rgba(123, 224, 190, 0.28)";
+const STRING_HALO_DISSONANT = "rgba(240, 138, 157, 0.24)";
 const STRING_CORE_UNALIGNED = "rgba(226, 232, 244, 0.84)";
 const STRING_CORE_ALIGNED = "#7be0be";
+const STRING_CORE_DISSONANT = "rgba(240, 152, 168, 0.88)";
 const STRING_START_PIN = "#e0be78";
 const STRING_END_PIN = "rgba(224, 190, 120, 0.68)";
 
@@ -125,10 +127,95 @@ export function createGameplayRenderer() {
     return cachedStrings;
   };
 
-  const drawStringsAndTargets = (ctx, strings, matchedTargetIds) => {
+function findResonanceString(resonanceStrings, id) {
+  if (!Array.isArray(resonanceStrings)) {
+    return null;
+  }
+  for (let i = 0; i < resonanceStrings.length; i += 1) {
+    if (resonanceStrings[i] && resonanceStrings[i].id === id) {
+      return resonanceStrings[i];
+    }
+  }
+  return null;
+}
+
+function traceStringPath(ctx, entry, resString) {
+  const samples = resString?.standingWave?.samples;
+  const hasActiveWave =
+    resString &&
+    typeof resString.amplitude === "number" &&
+    resString.amplitude > 1e-4 &&
+    Array.isArray(samples) &&
+    samples.length >= 2;
+
+  ctx.beginPath();
+  ctx.moveTo(entry.startX, entry.startY);
+  if (hasActiveWave) {
+    for (let k = 1; k < samples.length - 1; k += 1) {
+      ctx.lineTo(samples[k].x, samples[k].y);
+    }
+  }
+  ctx.lineTo(entry.endX, entry.endY);
+}
+
+function drawSoundboardGlow(ctx, viewport, soundboard) {
+  if (!soundboard || typeof soundboard !== "object") {
+    return;
+  }
+  const resonance = typeof soundboard.resonance === "number" ? soundboard.resonance : 0;
+  const totalEnergy = typeof soundboard.totalEnergy === "number" ? soundboard.totalEnergy : 0;
+  const energy = Math.min(1, Math.max(0, Math.max(resonance, totalEnergy * 0.7)));
+  if (energy <= 0.02) {
+    return;
+  }
+
+  const worldWidth = typeof viewport.worldWidth === "number" ? viewport.worldWidth : 1280;
+  const worldHeight = typeof viewport.worldHeight === "number" ? viewport.worldHeight : 720;
+  const cx = worldWidth * 0.5;
+  const cy = worldHeight * 0.5;
+  const radius = Math.min(worldWidth, worldHeight) * 0.38;
+  const isResonant = Boolean(soundboard.isResonant);
+  const alpha = isResonant ? 0.14 + energy * 0.12 : 0.04 + energy * 0.1;
+
+  ctx.save();
+  if (typeof ctx.createRadialGradient === "function") {
+    const gradient = ctx.createRadialGradient(cx, cy, radius * 0.12, cx, cy, radius);
+    if (isResonant) {
+      gradient.addColorStop(0, `rgba(123, 224, 190, ${alpha.toFixed(3)})`);
+      gradient.addColorStop(0.65, `rgba(224, 190, 120, ${(alpha * 0.45).toFixed(3)})`);
+      gradient.addColorStop(1, "rgba(123, 224, 190, 0)");
+    } else {
+      gradient.addColorStop(0, `rgba(224, 190, 120, ${alpha.toFixed(3)})`);
+      gradient.addColorStop(1, "rgba(224, 190, 120, 0)");
+    }
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fillStyle = gradient;
+    ctx.fill();
+  } else {
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.72, 0, Math.PI * 2);
+    ctx.fillStyle = isResonant
+      ? `rgba(123, 224, 190, ${(alpha * 0.65).toFixed(3)})`
+      : `rgba(224, 190, 120, ${(alpha * 0.65).toFixed(3)})`;
+    ctx.fill();
+  }
+
+  if (isResonant) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.92, 0, Math.PI * 2);
+    ctx.lineWidth = 1.75;
+    ctx.strokeStyle = `rgba(123, 224, 190, ${(0.28 + energy * 0.22).toFixed(3)})`;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+  const drawStringsAndTargets = (ctx, strings, matchedTargetIds, resonanceStrings) => {
     for (let i = 0; i < strings.length; i += 1) {
       const entry = strings[i];
       const targets = entry.targets;
+      const resString = findResonanceString(resonanceStrings, entry.id);
 
       let matchedCount = 0;
       if (matchedTargetIds) {
@@ -139,22 +226,34 @@ export function createGameplayRenderer() {
         }
       }
       const isAligned = targets.length > 0 && matchedCount === targets.length;
+      const isMatched = isAligned || resString?.regime === "matched";
+      const isDissonant =
+        !isMatched &&
+        (resString?.regime === "unmatched" || (resString?.dissonance ?? 0) > 0.2);
+      const ampBoost =
+        resString && typeof resString.amplitude === "number"
+          ? Math.min(1, Math.max(0, resString.amplitude)) * 2.5
+          : 0;
 
-      // Outer harmonic aura along string
+      // Outer harmonic aura along string (displaced along standing wave when active)
       ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(entry.startX, entry.startY);
-      ctx.lineTo(entry.endX, entry.endY);
-      ctx.lineWidth = isAligned ? 6 : 4;
-      ctx.strokeStyle = isAligned ? STRING_HALO_ALIGNED : STRING_HALO_UNALIGNED;
+      traceStringPath(ctx, entry, resString);
+      ctx.lineWidth = (isMatched ? 6 : isDissonant ? 4.5 : 4) + ampBoost;
+      ctx.strokeStyle = isMatched
+        ? STRING_HALO_ALIGNED
+        : isDissonant
+          ? STRING_HALO_DISSONANT
+          : STRING_HALO_UNALIGNED;
       ctx.stroke();
 
       // Core vibrating chord line
-      ctx.beginPath();
-      ctx.moveTo(entry.startX, entry.startY);
-      ctx.lineTo(entry.endX, entry.endY);
-      ctx.lineWidth = isAligned ? 2.4 : 1.8;
-      ctx.strokeStyle = isAligned ? STRING_CORE_ALIGNED : STRING_CORE_UNALIGNED;
+      traceStringPath(ctx, entry, resString);
+      ctx.lineWidth = isMatched ? 2.4 : isDissonant ? 2.0 : 1.8;
+      ctx.strokeStyle = isMatched
+        ? STRING_CORE_ALIGNED
+        : isDissonant
+          ? STRING_CORE_DISSONANT
+          : STRING_CORE_UNALIGNED;
       ctx.stroke();
 
       // Directional anchor pins (larger brighter peg at start t=0, smaller peg at end t=1)
@@ -324,8 +423,13 @@ export function createGameplayRenderer() {
    * @param {ReturnType<import("../entities/shardManager.js").createShardManager> | null} [state.shardManager]
    * @param {ReturnType<import("../entities/monochordSystem.js").createMonochordSystem> | null} [state.monochordSystem]
    * @param {{ matchedTargetIds?: Set<string> } | null} [state.evaluationState]
+   * @param {object | null} [state.resonanceState]
    */
-  const render = (ctx, viewport, { shardManager = null, monochordSystem = null, evaluationState = null } = {}) => {
+  const render = (
+    ctx,
+    viewport,
+    { shardManager = null, monochordSystem = null, evaluationState = null, resonanceState = null } = {}
+  ) => {
     assertRenderArguments(ctx, viewport);
 
     const rawStrings =
@@ -346,10 +450,19 @@ export function createGameplayRenderer() {
       evaluationState && evaluationState.matchedTargetIds instanceof Set
         ? evaluationState.matchedTargetIds
         : null;
+    const resonanceStrings =
+      resonanceState && Array.isArray(resonanceState.strings)
+        ? resonanceState.strings
+        : null;
+    const soundboard =
+      resonanceState && resonanceState.soundboard
+        ? resonanceState.soundboard
+        : null;
 
     viewport.applyWorldTransform(ctx);
     ctx.save();
-    drawStringsAndTargets(ctx, strings, matchedTargetIds);
+    drawSoundboardGlow(ctx, viewport, soundboard);
+    drawStringsAndTargets(ctx, strings, matchedTargetIds, resonanceStrings);
     drawShards(ctx, shards);
     ctx.restore();
     viewport.applyScreenTransform(ctx);

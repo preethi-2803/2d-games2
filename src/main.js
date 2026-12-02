@@ -574,7 +574,8 @@ export function bootstrap() {
     gameplayRenderer.render(stageRef.ctx, viewport, {
       shardManager,
       monochordSystem,
-      evaluationState: evaluationTracker.state
+      evaluationState: evaluationTracker.state,
+      resonanceState: stateMachine.runtime.resonance
     });
     viewport.applyScreenTransform(stageRef.ctx);
     drawStateOverlay(stageRef.ctx, width, height, stateMachine.getSnapshot());

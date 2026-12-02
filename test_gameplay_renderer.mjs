@@ -267,3 +267,293 @@ test("visually distinguishes matched vs unmatched targets, caches string geometr
   assert.deepEqual(dprTransforms[0], [1.5, 0, 0, 1.5, 0, 0]);
   assert.deepEqual(dprTransforms[1], [2, 0, 0, 2, 0, 0]);
 });
+
+test("gameplayRenderer renders displaced standing-wave samples and falls back when idle or omitted", () => {
+  const renderer = createGameplayRenderer();
+  const viewport = createViewport();
+
+  const physicsWorld = createPhysicsWorld();
+  const shardManager = createShardManager({ physicsWorld });
+  const monochordSystem = createMonochordSystem();
+  monochordSystem.addString(
+    createMonochordString({
+      id: "wave_str",
+      start: { x: 200, y: 360 },
+      end: { x: 1000, y: 360 },
+      targets: [{ id: "t1", numerator: 1, denominator: 2, tolerance: 0.03 }]
+    })
+  );
+
+  const activeResonance = {
+    soundboard: {
+      stringCount: 1,
+      totalEnergy: 0.3,
+      averageAmplitude: 0.5,
+      peakAmplitude: 0.5,
+      resonance: 0.4,
+      dissonance: 0,
+      matchedStringCount: 0,
+      alignedStringCount: 0,
+      isResonant: false
+    },
+    strings: [
+      {
+        id: "wave_str",
+        amplitude: 0.5,
+        phase: 0.2,
+        excitationT: 0.5,
+        decayRate: 0.85,
+        resonance: 0.4,
+        dissonance: 0,
+        regime: "neutral",
+        contactCount: 0,
+        matchedCount: 0,
+        totalTargets: 1,
+        isAligned: false,
+        standingWave: {
+          nodes: 2,
+          samples: [
+            { t: 0, x: 200, y: 360, displacement: 0 },
+            { t: 0.25, x: 400, y: 348, displacement: -12 },
+            { t: 0.5, x: 600, y: 360, displacement: 0 },
+            { t: 0.75, x: 800, y: 372, displacement: 12 },
+            { t: 1, x: 1000, y: 360, displacement: 0 }
+          ]
+        }
+      }
+    ]
+  };
+
+  const { ctx: activeCtx, ops: activeOps } = createSpyContext();
+  renderer.render(activeCtx, viewport, {
+    shardManager,
+    monochordSystem,
+    resonanceState: activeResonance
+  });
+
+  const lineTos = activeOps.filter((op) => op.op === "lineTo").map((op) => op.args);
+  assert.ok(lineTos.some(([x, y]) => x === 400 && y === 348));
+  assert.ok(lineTos.some(([x, y]) => x === 800 && y === 372));
+  assert.ok(lineTos.some(([x, y]) => x === 1000 && y === 360));
+  assert.ok(activeOps.some((op) => op.op === "moveTo" && op.args[0] === 200 && op.args[1] === 360));
+
+  const idleResonance = {
+    ...activeResonance,
+    soundboard: { ...activeResonance.soundboard, totalEnergy: 0, resonance: 0 },
+    strings: [
+      {
+        ...activeResonance.strings[0],
+        amplitude: 0,
+        standingWave: {
+          nodes: 2,
+          samples: [
+            { t: 0, x: 200, y: 360, displacement: 0 },
+            { t: 0.5, x: 600, y: 340, displacement: -20 },
+            { t: 1, x: 1000, y: 360, displacement: 0 }
+          ]
+        }
+      }
+    ]
+  };
+
+  const { ctx: idleCtx, ops: idleOps } = createSpyContext();
+  renderer.render(idleCtx, viewport, {
+    shardManager,
+    monochordSystem,
+    resonanceState: idleResonance
+  });
+
+  const idleLineTos = idleOps.filter((op) => op.op === "lineTo").map((op) => op.args);
+  assert.equal(idleLineTos.some(([x, y]) => x === 600 && y === 340), false);
+  assert.ok(idleLineTos.some(([x, y]) => x === 1000 && y === 360));
+
+  const { ctx: omittedCtx, ops: omittedOps } = createSpyContext();
+  renderer.render(omittedCtx, viewport, { shardManager, monochordSystem });
+  const omittedLineTos = omittedOps.filter((op) => op.op === "lineTo").map((op) => op.args);
+  assert.ok(omittedLineTos.some(([x, y]) => x === 1000 && y === 360));
+});
+
+test("gameplayRenderer distinguishes matched vs dissonant strings and scales halo with amplitude", () => {
+  const renderer = createGameplayRenderer();
+  const viewport = createViewport();
+
+  const physicsWorld = createPhysicsWorld();
+  const shardManager = createShardManager({ physicsWorld });
+  const monochordSystem = createMonochordSystem();
+  monochordSystem.addString(
+    createMonochordString({
+      id: "matched_str",
+      start: { x: 200, y: 260 },
+      end: { x: 1000, y: 260 },
+      targets: [{ id: "t1", numerator: 1, denominator: 2, tolerance: 0.03 }]
+    })
+  );
+  monochordSystem.addString(
+    createMonochordString({
+      id: "dissonant_str",
+      start: { x: 200, y: 460 },
+      end: { x: 1000, y: 460 },
+      targets: [{ id: "t1", numerator: 1, denominator: 2, tolerance: 0.03 }]
+    })
+  );
+
+  const resonanceState = {
+    soundboard: {
+      stringCount: 2,
+      totalEnergy: 0.5,
+      averageAmplitude: 0.5,
+      peakAmplitude: 0.8,
+      resonance: 0.5,
+      dissonance: 0.4,
+      matchedStringCount: 1,
+      alignedStringCount: 1,
+      isResonant: false
+    },
+    strings: [
+      {
+        id: "matched_str",
+        amplitude: 0.8,
+        resonance: 0.9,
+        dissonance: 0,
+        regime: "matched",
+        isAligned: true,
+        standingWave: { nodes: 2, samples: [{ x: 200, y: 260 }, { x: 600, y: 252 }, { x: 1000, y: 260 }] }
+      },
+      {
+        id: "dissonant_str",
+        amplitude: 0.2,
+        resonance: 0.1,
+        dissonance: 0.65,
+        regime: "unmatched",
+        isAligned: false,
+        standingWave: { nodes: 2, samples: [{ x: 200, y: 460 }, { x: 600, y: 464 }, { x: 1000, y: 460 }] }
+      }
+    ]
+  };
+
+  const { ctx, ops } = createSpyContext();
+  renderer.render(ctx, viewport, {
+    shardManager,
+    monochordSystem,
+    evaluationState: {
+      strings: [
+        { id: "matched_str", isAligned: true, matchedCount: 1, totalTargets: 1 },
+        { id: "dissonant_str", isAligned: false, matchedCount: 0, totalTargets: 1 }
+      ]
+    },
+    resonanceState
+  });
+
+  const strokes = ops.filter((op) => op.op === "stroke");
+  assert.ok(strokes.some((op) => op.strokeStyle === "#7be0be"));
+  assert.ok(strokes.some((op) => op.strokeStyle === "rgba(240, 152, 168, 0.88)"));
+
+  const matchedHalo = strokes.find((op) => op.strokeStyle === "rgba(123, 224, 190, 0.28)");
+  const dissonantHalo = strokes.find((op) => op.strokeStyle === "rgba(240, 138, 157, 0.24)");
+  assert.ok(matchedHalo && dissonantHalo);
+  assert.ok(matchedHalo.lineWidth > dissonantHalo.lineWidth);
+});
+
+test("gameplayRenderer draws soundboard glow with and without createRadialGradient and preserves read-only state", () => {
+  const renderer = createGameplayRenderer();
+  const viewport = createViewport();
+
+  const physicsWorld = createPhysicsWorld();
+  const shardManager = createShardManager({ physicsWorld });
+  shardManager.addShard(
+    createShard({ id: "s1", x: 600, y: 360, shape: { type: "circle", radius: 18 } })
+  );
+  const monochordSystem = createMonochordSystem();
+  monochordSystem.addString(
+    createMonochordString({
+      id: "str_1",
+      start: { x: 200, y: 360 },
+      end: { x: 1000, y: 360 },
+      targets: [{ id: "t1", numerator: 1, denominator: 2, tolerance: 0.03 }]
+    })
+  );
+
+  const evaluationState = {
+    allMatched: true,
+    strings: [{ id: "str_1", isAligned: true, matchedCount: 1, totalTargets: 1 }]
+  };
+  const resonanceState = {
+    soundboard: {
+      stringCount: 1,
+      totalEnergy: 0.85,
+      averageAmplitude: 0.75,
+      peakAmplitude: 0.75,
+      resonance: 0.9,
+      dissonance: 0,
+      matchedStringCount: 1,
+      alignedStringCount: 1,
+      isResonant: true
+    },
+    strings: [
+      {
+        id: "str_1",
+        amplitude: 0.75,
+        resonance: 0.9,
+        dissonance: 0,
+        regime: "matched",
+        isAligned: true,
+        standingWave: {
+          nodes: 2,
+          samples: [
+            { t: 0, x: 200, y: 360, displacement: 0 },
+            { t: 0.5, x: 600, y: 345, displacement: -15 },
+            { t: 1, x: 1000, y: 360, displacement: 0 }
+          ]
+        }
+      }
+    ]
+  };
+
+  const resonanceBefore = JSON.stringify(resonanceState);
+  const evaluationBefore = JSON.stringify(evaluationState);
+  const shardsBefore = JSON.stringify(shardManager.getShards().map((s) => s.body.position));
+
+  // Minimal mock without createRadialGradient
+  const { ctx: fallbackCtx, ops: fallbackOps } = createSpyContext();
+  renderer.render(fallbackCtx, viewport, {
+    shardManager,
+    monochordSystem,
+    evaluationState,
+    resonanceState
+  });
+
+  const fallbackArcs = fallbackOps.filter((op) => op.op === "arc");
+  // Soundboard glow center is (640, 360) for default 1280x720 viewport; fallback fill arc is 0.72 * radius (~197)
+  assert.ok(fallbackArcs.some((op) => op.args[0] === 640 && op.args[1] === 360 && op.args[2] > 180));
+  assert.ok(
+    fallbackOps.some(
+      (op) => op.op === "stroke" && typeof op.strokeStyle === "string" && op.strokeStyle.startsWith("rgba(123, 224, 190,")
+    )
+  );
+
+  // Mock with createRadialGradient
+  const gradientCalls = [];
+  const { ctx: gradientCtx } = createSpyContext();
+  gradientCtx.createRadialGradient = (...args) => {
+    const stops = [];
+    gradientCalls.push({ args, stops });
+    return {
+      addColorStop(offset, color) {
+        stops.push([offset, color]);
+      }
+    };
+  };
+
+  renderer.render(gradientCtx, viewport, {
+    shardManager,
+    monochordSystem,
+    evaluationState,
+    resonanceState
+  });
+
+  assert.equal(gradientCalls.length, 1);
+  assert.equal(gradientCalls[0].stops.length, 3);
+  assert.equal(JSON.stringify(resonanceState), resonanceBefore);
+  assert.equal(JSON.stringify(evaluationState), evaluationBefore);
+  assert.equal(JSON.stringify(shardManager.getShards().map((s) => s.body.position)), shardsBefore);
+});
