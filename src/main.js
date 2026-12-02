@@ -500,6 +500,7 @@ export function bootstrap() {
       monochordSystem.addString(createMonochordString(stringConfig));
     }
     resonanceSystem.loadStrings(monochordSystem);
+    resonanceSystem.setExplicitCouplings(config.couplings ?? []);
     stateMachine.runtime.resonance = resonanceSystem.getSnapshot();
     return config;
   };

@@ -214,10 +214,11 @@ test("runtime integrates resonanceSystem across all 7 levels, vibration, matchin
     assert.equal(resonanceSystem.stringCount, 1);
     assert.equal(stateMachine.runtime.resonance.soundboard.totalEnergy, 0);
 
-    // 6. Verify all 7 levels load their configured strings cleanly through campaign progression
+    // 6. Verify all 7 levels load their configured strings & couplings cleanly through progression
     stateMachine.restartCurrentLevel();
     for (let level = 1; level <= TOTAL_LEVELS; level += 1) {
-      const expectedIds = getLevelConfigForLevel(level).strings.map((s) => s.id);
+      const levelConfig = getLevelConfigForLevel(level);
+      const expectedIds = levelConfig.strings.map((s) => s.id);
       assert.equal(resonanceSystem.stringCount, expectedIds.length);
       assert.equal(monochordSystem.getStringCount(), expectedIds.length);
       assert.deepEqual(
@@ -225,6 +226,48 @@ test("runtime integrates resonanceSystem across all 7 levels, vibration, matchin
         expectedIds,
         `Level ${level} resonance strings should match level config`
       );
+      assert.equal(
+        stateMachine.runtime.resonance.explicitCouplingCount,
+        levelConfig.couplings.length,
+        `Level ${level} should load exact coupling count`
+      );
+
+      if (level === 2) {
+        // Level 2 parallel lanes stay independent: exciting upper lane never increases lower lane
+        tick(2);
+        const upperBefore = resonanceSystem.getStringState("l2-string-upper").amplitude;
+        const lowerBefore = resonanceSystem.getStringState("l2-string-lower").amplitude;
+        resonanceSystem.exciteString("l2-string-upper", 0.7, 0.5);
+        tick(1);
+        assert.ok(resonanceSystem.getStringState("l2-string-upper").amplitude > upperBefore);
+        assert.ok(resonanceSystem.getStringState("l2-string-lower").amplitude < lowerBefore);
+      }
+
+      if (level === 4) {
+        // Level 4: solving/exciting West string propagates amplitude to both east branches
+        const westTarget = monochordSystem.getString("l4-string-west").getPointAtRatio(1 / 2);
+        shardManager.getShard("l4-shard-1").body.setPosition(westTarget);
+        tick(10);
+
+        const north = resonanceSystem.getStringState("l4-string-north-branch");
+        const south = resonanceSystem.getStringState("l4-string-south-branch");
+        assert.ok(north.amplitude > 0, "Level 4 north branch should receive coupled vibration");
+        assert.ok(south.amplitude > 0, "Level 4 south branch should receive coupled vibration");
+        assert.equal(north.matchedCount, 0);
+        assert.equal(south.matchedCount, 0);
+        assert.equal(evaluationState.matchedTargets, 1);
+        assert.equal(evaluationState.allMatched, false);
+
+        // Restart preserves Level 4's coupling graph and resets vibration cleanly
+        stateMachine.restartCurrentLevel();
+        assert.equal(stateMachine.runtime.resonance.explicitCouplingCount, 2);
+        assert.equal(resonanceSystem.getStringState("l4-string-north-branch").amplitude, 0);
+        resonanceSystem.exciteString("l4-string-west", 0.8, 0.5);
+        tick(2);
+        assert.ok(resonanceSystem.getStringState("l4-string-north-branch").amplitude > 0);
+        assert.ok(resonanceSystem.getStringState("l4-string-south-branch").amplitude > 0);
+      }
+
       tick(2);
       assert.equal(app.resonanceState, stateMachine.runtime.resonance);
 
@@ -232,15 +275,22 @@ test("runtime integrates resonanceSystem across all 7 levels, vibration, matchin
       stateMachine.advanceFromWin();
     }
 
-    // 7. CAMPAIGN_DONE -> returnToMenu clears active resonance and unloads strings
+    // 7. CAMPAIGN_DONE -> returnToMenu clears active resonance, strings, and couplings
     assert.equal(stateMachine.state, GAME_STATES.CAMPAIGN_DONE);
     stateMachine.returnToMenu();
     assert.equal(stateMachine.state, GAME_STATES.MENU);
     assert.equal(resonanceSystem.stringCount, 0);
+    assert.equal(stateMachine.runtime.resonance.explicitCouplingCount, 0);
     assert.equal(stateMachine.runtime.resonance.strings.length, 0);
     assert.equal(stateMachine.runtime.resonance.soundboard.totalEnergy, 0);
     assert.equal(stateMachine.runtime.resonance.soundboard.resonance, 0);
     assert.equal(stateMachine.runtime.resonance.soundboard.isResonant, false);
+
+    // 8. Re-entering Level 1 (uncoupled) after coupled campaign starts with 0 couplings
+    stateMachine.startGame();
+    tick(1);
+    assert.equal(stateMachine.level, 1);
+    assert.equal(stateMachine.runtime.resonance.explicitCouplingCount, 0);
   } finally {
     loop.stop();
     inputManager.destroy();
