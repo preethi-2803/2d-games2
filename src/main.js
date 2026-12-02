@@ -77,7 +77,10 @@ function drawStateOverlay(ctx, width, height, snapshot) {
   const boxWidth = Math.min(width - 48, 430);
   const boxHeight = 68;
   const boxX = cx - boxWidth * 0.5;
-  const boxY = Math.max(24, cy - boxHeight * 0.5);
+  const boxY =
+    state === GAME_STATES.PLAYING
+      ? 14
+      : Math.max(24, cy - boxHeight * 0.5);
 
   ctx.save();
   ctx.fillStyle = "rgba(8, 10, 17, 0.82)";
@@ -364,6 +367,8 @@ export function createMonochordEvaluationTracker() {
   };
 }
 
+export const VICTORY_SUSTAIN_SECONDS = 0.6;
+
 let hasBootstrapped = false;
 
 /**
@@ -458,15 +463,22 @@ export function bootstrap() {
     runtime.evaluation = evaluationTracker.state;
   });
 
+  let sustainTimer = 0;
+
   stateMachine.runtime.resonance = resonanceSystem.getSnapshot();
+  stateMachine.runtime.sustainTime = 0;
   stateMachine.registerResetHandler("resonance", ({ runtime }) => {
     resonanceSystem.reset();
+    sustainTimer = 0;
+    runtime.sustainTime = 0;
     runtime.resonance = resonanceSystem.getSnapshot();
   });
 
   applyLevelConfig = (level) => {
     const config = getLevelConfigForLevel(level);
     evaluationTracker.reset();
+    sustainTimer = 0;
+    stateMachine.runtime.sustainTime = 0;
     activeEvaluationOptions.contactPadding = config.evaluation.contactPadding;
     activeEvaluationOptions.includeStatic = config.evaluation.includeStatic;
     for (const shardConfig of config.shards) {
@@ -534,6 +546,18 @@ export function bootstrap() {
       collisions: stepResult.collisions,
       constraintResults: constraintResult.results
     });
+
+    const soundboard = resonanceSystem.getSoundboardState();
+    if (evaluationTracker.state.allMatched && soundboard.isResonant) {
+      sustainTimer += deltaTime;
+      stateMachine.runtime.sustainTime = sustainTimer;
+      if (sustainTimer >= VICTORY_SUSTAIN_SECONDS) {
+        stateMachine.winLevel();
+      }
+    } else if (sustainTimer !== 0) {
+      sustainTimer = 0;
+      stateMachine.runtime.sustainTime = 0;
+    }
   };
 
   /**

@@ -29,12 +29,14 @@ function installDomStubs() {
   class StubHTMLElement extends StubElement {}
   class StubHTMLButtonElement extends StubElement {}
   class StubHTMLCanvasElement extends StubElement {
-    constructor(id) {
+    constructor(id, ctxOps) {
       super(id);
       this.width = 1280;
       this.height = 720;
+      this.ctxOps = ctxOps;
     }
     getContext() {
+      const ops = this.ctxOps;
       const noop = () => {};
       return {
         fillStyle: "",
@@ -56,18 +58,23 @@ function installDomStubs() {
         stroke: noop,
         moveTo: noop,
         lineTo: noop,
-        roundRect: noop,
+        roundRect(...args) {
+          ops.push({ op: "roundRect", args });
+        },
         rect: noop,
         save: noop,
         restore: noop,
-        fillText: noop
+        fillText(...args) {
+          ops.push({ op: "fillText", args });
+        }
       };
     }
   }
 
+  const ctxOps = [];
   const elements = new Map([
     ["game-stage", new StubHTMLElement("game-stage")],
-    ["game-canvas", new StubHTMLCanvasElement("game-canvas")],
+    ["game-canvas", new StubHTMLCanvasElement("game-canvas", ctxOps)],
     ["state-status", new StubHTMLElement("state-status")],
     ["btn-start", new StubHTMLButtonElement("btn-start")],
     ["btn-restart", new StubHTMLButtonElement("btn-restart")],
@@ -110,6 +117,7 @@ function installDomStubs() {
   };
 
   return {
+    ctxOps,
     stepFrames(timestampsMs) {
       for (const ts of timestampsMs) {
         const batch = Array.from(rafCallbacks.values());
@@ -123,7 +131,7 @@ function installDomStubs() {
 }
 
 test("runtime integrates resonanceSystem across all 7 levels, vibration, matching, restarts, and returnToMenu", () => {
-  const { stepFrames } = installDomStubs();
+  const { ctxOps, stepFrames } = installDomStubs();
   const app = bootstrap();
   const {
     stateMachine,
@@ -170,10 +178,10 @@ test("runtime integrates resonanceSystem across all 7 levels, vibration, matchin
     assert.equal(vibrationSnap.strings[0].regime, RESONANCE_REGIMES.UNMATCHED);
     assert.equal(evaluationState.allMatched, false);
 
-    // 4. Move shard onto matched 1:2 target -> sustained resonance without altering position or forcing win
+    // 4. Move shard onto matched 1:2 target -> sustained resonance builds before 0.6s win
     l1Shard.body.setPosition({ x: 640, y: 360 });
     l1Shard.body.setVelocity({ x: 0, y: 0 });
-    tick(90);
+    tick(45);
 
     const matchedSnap = stateMachine.runtime.resonance;
     assert.equal(evaluationState.allMatched, true);
@@ -182,6 +190,7 @@ test("runtime integrates resonanceSystem across all 7 levels, vibration, matchin
     assert.equal(matchedSnap.strings[0].regime, RESONANCE_REGIMES.MATCHED);
     assert.ok(matchedSnap.strings[0].resonance > 0.7);
     assert.ok(matchedSnap.soundboard.isResonant, "Level 1 soundboard should become resonant");
+    assert.ok(stateMachine.runtime.sustainTime > 0 && stateMachine.runtime.sustainTime < 0.6);
 
     // Move shard off-ratio -> unmatched contact damps resonance/amplitude
     l1Shard.body.setPosition({ x: 460, y: 360 });
@@ -291,6 +300,90 @@ test("runtime integrates resonanceSystem across all 7 levels, vibration, matchin
     tick(1);
     assert.equal(stateMachine.level, 1);
     assert.equal(stateMachine.runtime.resonance.explicitCouplingCount, 0);
+
+    // 9. Victory sustain timer & top-positioned PLAYING HUD checks
+    // 9a. MENU banner was centered (y = 326 on 720p), while PLAYING banner is at top (y = 14)
+    ctxOps.length = 0;
+    tick(1);
+    const playingHeading = ctxOps.find(
+      (o) => o.op === "fillText" && String(o.args[0]).includes("LEVEL 1 / 7")
+    );
+    const playingBox = ctxOps.find(
+      (o) => o.op === "roundRect" && o.args[1] === 14 && o.args[3] === 68
+    );
+    assert.ok(playingBox, "PLAYING HUD banner should render at top y = 14");
+    assert.ok(playingHeading && playingHeading.args[2] === 14 + 24);
+
+    // 9b. Matching all targets without sufficient resonance (isResonant === false) does NOT win
+    const vShard1 = shardManager.getShard("l1-shard-1");
+    vShard1.body.setPosition({ x: 640, y: 360 });
+    vShard1.body.setVelocity({ x: 0, y: 0 });
+    tick(5);
+    assert.equal(evaluationState.allMatched, true);
+    assert.equal(stateMachine.runtime.resonance.soundboard.isResonant, false);
+    assert.equal(stateMachine.runtime.sustainTime, 0);
+    assert.equal(stateMachine.state, GAME_STATES.PLAYING);
+
+    // 9c. Wait until isResonant === true and accumulate partial sustain, then lose alignment -> resets timer
+    while (!stateMachine.runtime.resonance.soundboard.isResonant) {
+      tick(1);
+    }
+    tick(10);
+    assert.ok(stateMachine.runtime.sustainTime > 0 && stateMachine.runtime.sustainTime < 0.6);
+    assert.equal(stateMachine.state, GAME_STATES.PLAYING);
+
+    vShard1.body.setPosition({ x: 460, y: 360 });
+    tick(1);
+    assert.equal(evaluationState.allMatched, false);
+    assert.equal(stateMachine.runtime.sustainTime, 0);
+    assert.equal(stateMachine.state, GAME_STATES.PLAYING);
+
+    // 9d. Accumulate partial sustain, then restart -> sustainTime resets to 0
+    vShard1.body.setPosition({ x: 640, y: 360 });
+    while (stateMachine.runtime.sustainTime < 0.2) {
+      tick(1);
+    }
+    stateMachine.restartCurrentLevel();
+    assert.equal(stateMachine.runtime.sustainTime, 0);
+    assert.equal(stateMachine.state, GAME_STATES.PLAYING);
+
+    // 9e. Sustain both conditions for >= 0.6s -> triggers automatic WON & centers WON banner
+    shardManager.getShard("l1-shard-1").body.setPosition({ x: 640, y: 360 });
+    while (!stateMachine.runtime.resonance.soundboard.isResonant) {
+      tick(1);
+    }
+    while (stateMachine.runtime.sustainTime < 0.55) {
+      assert.equal(stateMachine.state, GAME_STATES.PLAYING);
+      tick(1);
+    }
+    assert.equal(stateMachine.state, GAME_STATES.PLAYING);
+
+    ctxOps.length = 0;
+    while (stateMachine.state === GAME_STATES.PLAYING) {
+      tick(1);
+    }
+    assert.ok(stateMachine.runtime.sustainTime >= 0.6);
+    assert.equal(stateMachine.state, GAME_STATES.WON);
+    tick(1); // render WON frame
+    const wonBox = ctxOps.find(
+      (o) => o.op === "roundRect" && o.args[1] === 326 && o.args[3] === 68
+    );
+    assert.ok(wonBox, "WON overlay banner should remain centered at y = 326");
+
+    // Advancing to Level 2 resets sustainTime to 0
+    stateMachine.advanceFromWin();
+    assert.equal(stateMachine.level, 2);
+    assert.equal(stateMachine.runtime.sustainTime, 0);
+
+    // 9f. Resonance on one string without all targets matched (Level 2 partial match) never wins
+    const l2Upper = monochordSystem.getString("l2-string-upper").getPointAtRatio(1 / 3);
+    shardManager.getShard("l2-shard-1").body.setPosition(l2Upper);
+    tick(90);
+    assert.equal(evaluationState.allMatched, false);
+    assert.ok(stateMachine.runtime.resonance.strings[0].resonance > 0.7);
+    assert.equal(stateMachine.runtime.resonance.soundboard.isResonant, false);
+    assert.equal(stateMachine.runtime.sustainTime, 0);
+    assert.equal(stateMachine.state, GAME_STATES.PLAYING);
   } finally {
     loop.stop();
     inputManager.destroy();
