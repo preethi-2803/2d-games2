@@ -3,6 +3,7 @@ import { SHAPE_TYPES } from "./collision.js";
 import { FLOAT_EPSILON } from "../entities/monochord.js";
 
 const TWO_PI = Math.PI * 2;
+const MAX_COUPLING_ALPHA = 0.45;
 
 export const RESONANCE_REGIMES = Object.freeze({
   IDLE: "idle",
@@ -24,6 +25,7 @@ export const DEFAULT_RESONANCE_CONFIG = Object.freeze({
   dissonanceFallRate: 2.8,
   sustainAmplitude: 0.42,
   sustainThreshold: 0.7,
+  couplingRate: 4.5,
   contactPluckBase: 0.35,
   speedExcitationScale: 0.0022,
   slideExcitationScale: 0.012,
@@ -287,6 +289,7 @@ export function createResonanceSystem(options = {}) {
   assertNonNegativeFinite(config.dissonanceFallRate, "dissonanceFallRate");
   assertUnitInterval(config.sustainAmplitude, "sustainAmplitude");
   assertUnitInterval(config.sustainThreshold, "sustainThreshold");
+  assertNonNegativeFinite(config.couplingRate, "couplingRate");
   assertUnitInterval(config.contactPluckBase, "contactPluckBase");
   assertNonNegativeFinite(config.speedExcitationScale, "speedExcitationScale");
   assertNonNegativeFinite(config.slideExcitationScale, "slideExcitationScale");
@@ -296,11 +299,20 @@ export function createResonanceSystem(options = {}) {
 
   /** @type {Map<string, ReturnType<typeof buildStringRecord>>} */
   const recordsById = new Map();
+  /** @type {Map<string, number>} */
+  const indexById = new Map();
   /** @type {Array<ReturnType<typeof buildStringRecord>>} */
   const orderedRecords = [];
 
-  // Extension point for future explicit inter-string couplings (not applied automatically yet).
-  /** @type {Array<object>} */
+  // Pre-allocated synchronous coupling buffers sized with orderedRecords.length
+  let couplingSnapshotAmps = new Float64Array(0);
+  let couplingDeltas = new Float64Array(0);
+  let couplingOutWeights = new Float64Array(0);
+  let oneWayInRequested = new Float64Array(0);
+  let oneWayInScales = new Float64Array(0);
+  let edgeFluxBuffer = new Float64Array(0);
+
+  /** @type {Array<{ fromStringId: string, toStringId: string, fromIndex: number, toIndex: number, factor: number, bidirectional: boolean }>} */
   const explicitCouplings = [];
 
   const soundboard = {
@@ -390,12 +402,20 @@ export function createResonanceSystem(options = {}) {
     }
 
     recordsById.clear();
+    indexById.clear();
     orderedRecords.length = 0;
     for (let i = 0; i < nextOrdered.length; i += 1) {
       recordsById.set(nextOrdered[i].id, nextOrdered[i]);
+      indexById.set(nextOrdered[i].id, i);
       orderedRecords.push(nextOrdered[i]);
     }
 
+    couplingSnapshotAmps = new Float64Array(orderedRecords.length);
+    couplingDeltas = new Float64Array(orderedRecords.length);
+    couplingOutWeights = new Float64Array(orderedRecords.length);
+    oneWayInRequested = new Float64Array(orderedRecords.length);
+    oneWayInScales = new Float64Array(orderedRecords.length);
+    edgeFluxBuffer = new Float64Array(0);
     explicitCouplings.length = 0;
     resetSoundboard();
     return orderedRecords.length;
@@ -403,12 +423,17 @@ export function createResonanceSystem(options = {}) {
 
   /**
    * Reset all dynamic vibration, excitation, contact memory, and soundboard state
-   * while preserving loaded monochord strings.
+   * while preserving loaded monochord strings and explicit couplings.
    */
   const reset = () => {
     for (let i = 0; i < orderedRecords.length; i += 1) {
       resetStringRecord(orderedRecords[i]);
     }
+    couplingSnapshotAmps.fill(0);
+    couplingDeltas.fill(0);
+    oneWayInRequested.fill(0);
+    oneWayInScales.fill(1);
+    edgeFluxBuffer.fill(0);
     resetSoundboard();
   };
 
@@ -417,38 +442,199 @@ export function createResonanceSystem(options = {}) {
    */
   const clear = () => {
     recordsById.clear();
+    indexById.clear();
     orderedRecords.length = 0;
+    couplingSnapshotAmps = new Float64Array(0);
+    couplingDeltas = new Float64Array(0);
+    couplingOutWeights = new Float64Array(0);
+    oneWayInRequested = new Float64Array(0);
+    oneWayInScales = new Float64Array(0);
+    edgeFluxBuffer = new Float64Array(0);
     explicitCouplings.length = 0;
     resetSoundboard();
   };
 
   /**
-   * Extension point for a future task: register explicit string-to-string couplings.
-   * Validated and stored; automatic coupling is intentionally inactive in this module.
+   * Register explicit inter-string amplitude couplings against loaded strings.
    *
-   * @param {Array<{ fromStringId: string, toStringId: string, factor?: number }>} couplings
+   * @param {Array<{ fromStringId: string, toStringId: string, factor?: number, bidirectional?: boolean }>} couplings
    */
   const setExplicitCouplings = (couplings = []) => {
     if (!Array.isArray(couplings)) {
       throw new TypeError("couplings must be an array.");
     }
-    const validated = couplings.map((entry, index) => {
-      if (!entry || typeof entry !== "object") {
-        throw new TypeError(`couplings[${index}] must be an object.`);
+
+    const seenDirectedPairs = new Set();
+    const nextWeights = new Float64Array(orderedRecords.length);
+    const validated = new Array(couplings.length);
+
+    for (let i = 0; i < couplings.length; i += 1) {
+      const entry = couplings[i];
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        throw new TypeError(`couplings[${i}] must be a plain coupling object.`);
       }
-      if (typeof entry.fromStringId !== "string" || typeof entry.toStringId !== "string") {
-        throw new TypeError(`couplings[${index}] requires fromStringId and toStringId strings.`);
+      const { fromStringId, toStringId, factor = 0, bidirectional = true } = entry;
+      if (typeof fromStringId !== "string" || fromStringId.trim().length === 0) {
+        throw new TypeError(`couplings[${i}].fromStringId must be a non-empty string.`);
       }
-      const factor = entry.factor === undefined ? 0 : assertUnitInterval(entry.factor, `couplings[${index}].factor`);
-      return {
-        fromStringId: entry.fromStringId,
-        toStringId: entry.toStringId,
-        factor
+      if (typeof toStringId !== "string" || toStringId.trim().length === 0) {
+        throw new TypeError(`couplings[${i}].toStringId must be a non-empty string.`);
+      }
+
+      const fromIndex = indexById.get(fromStringId);
+      if (fromIndex === undefined) {
+        throw new RangeError(
+          `couplings[${i}].fromStringId "${fromStringId}" is not loaded in this ResonanceSystem.`
+        );
+      }
+      const toIndex = indexById.get(toStringId);
+      if (toIndex === undefined) {
+        throw new RangeError(
+          `couplings[${i}].toStringId "${toStringId}" is not loaded in this ResonanceSystem.`
+        );
+      }
+      if (fromStringId === toStringId) {
+        throw new RangeError(`couplings[${i}] cannot self-connect string "${fromStringId}".`);
+      }
+
+      const validFactor = assertUnitInterval(factor, `couplings[${i}].factor`);
+      if (typeof bidirectional !== "boolean") {
+        throw new TypeError(`couplings[${i}].bidirectional must be a boolean.`);
+      }
+
+      const forwardKey = `${fromStringId}\0${toStringId}`;
+      const reverseKey = `${toStringId}\0${fromStringId}`;
+      if (seenDirectedPairs.has(forwardKey) || (bidirectional && seenDirectedPairs.has(reverseKey))) {
+        throw new Error(`Duplicate coupling pair between "${fromStringId}" and "${toStringId}".`);
+      }
+      seenDirectedPairs.add(forwardKey);
+      if (bidirectional) {
+        seenDirectedPairs.add(reverseKey);
+        nextWeights[fromIndex] += validFactor;
+        nextWeights[toIndex] += validFactor;
+      } else {
+        nextWeights[fromIndex] += validFactor;
+      }
+
+      validated[i] = {
+        fromStringId,
+        toStringId,
+        fromIndex,
+        toIndex,
+        factor: validFactor,
+        bidirectional
       };
-    });
+    }
+
+    couplingOutWeights = nextWeights;
+    edgeFluxBuffer = new Float64Array(validated.length);
     explicitCouplings.length = 0;
     for (let i = 0; i < validated.length; i += 1) {
       explicitCouplings.push(validated[i]);
+    }
+  };
+
+  /**
+   * Synchronously propagate vibration amplitudes across explicit couplings using
+   * a pre-transfer snapshot of amplitudes so results are independent of edge order
+   * and strictly bounded even in cyclic graphs.
+   */
+  const applyExplicitCouplings = (deltaTime) => {
+    const stringCount = orderedRecords.length;
+    if (stringCount === 0 || explicitCouplings.length === 0 || config.couplingRate <= 0) {
+      return;
+    }
+
+    for (let i = 0; i < stringCount; i += 1) {
+      couplingSnapshotAmps[i] = orderedRecords[i].amplitude;
+      couplingDeltas[i] = 0;
+      oneWayInRequested[i] = 0;
+      oneWayInScales[i] = 1;
+    }
+
+    const baseAlpha = Math.min(MAX_COUPLING_ALPHA, config.couplingRate * deltaTime);
+
+    // 1. Accumulate bidirectional diffusive transfers and compute raw one-way directional outflows.
+    for (let i = 0; i < explicitCouplings.length; i += 1) {
+      const edge = explicitCouplings[i];
+      edgeFluxBuffer[i] = 0;
+      if (edge.factor <= 0) {
+        continue;
+      }
+
+      const fromIdx = edge.fromIndex;
+      const toIdx = edge.toIndex;
+      const ampFrom = couplingSnapshotAmps[fromIdx];
+      const ampTo = couplingSnapshotAmps[toIdx];
+
+      if (edge.bidirectional) {
+        const maxWeight = Math.max(1, couplingOutWeights[fromIdx], couplingOutWeights[toIdx]);
+        const alpha = (baseAlpha * edge.factor) / maxWeight;
+        const flux = alpha * (ampFrom - ampTo);
+        couplingDeltas[fromIdx] -= flux;
+        couplingDeltas[toIdx] += flux;
+      } else {
+        const sourceRecord = orderedRecords[fromIdx];
+        const sourceFloor =
+          sourceRecord.regime === RESONANCE_REGIMES.MATCHED
+            ? sourceRecord.resonance * config.sustainAmplitude
+            : 0;
+        const availableSource = Math.max(0, ampFrom - sourceFloor);
+        if (availableSource <= 0) {
+          continue;
+        }
+        const outWeight = Math.max(1, couplingOutWeights[fromIdx]);
+        const alpha = (baseAlpha * edge.factor) / outWeight;
+        const flux = alpha * availableSource;
+        edgeFluxBuffer[i] = flux;
+        oneWayInRequested[toIdx] += flux;
+      }
+    }
+
+    // 2. Prevent destination saturation above 1.0 by scaling incoming one-way transfers cleanly
+    // so source decrease always matches destination increase identically.
+    for (let i = 0; i < stringCount; i += 1) {
+      const requested = oneWayInRequested[i];
+      if (requested > 0) {
+        const currentProjected = couplingSnapshotAmps[i] + Math.max(0, couplingDeltas[i]);
+        const headroom = Math.max(0, 1 - currentProjected);
+        if (requested > headroom) {
+          oneWayInScales[i] = headroom / requested;
+        }
+      }
+    }
+
+    for (let i = 0; i < explicitCouplings.length; i += 1) {
+      const flux = edgeFluxBuffer[i];
+      if (flux <= 0) {
+        continue;
+      }
+      const edge = explicitCouplings[i];
+      const conservedFlux = flux * oneWayInScales[edge.toIndex];
+      couplingDeltas[edge.fromIndex] -= conservedFlux;
+      couplingDeltas[edge.toIndex] += conservedFlux;
+    }
+
+    // 3. Apply clamped deltas, preserving matched-string sustain floors.
+    for (let i = 0; i < stringCount; i += 1) {
+      const record = orderedRecords[i];
+      const sustainFloor =
+        record.regime === RESONANCE_REGIMES.MATCHED
+          ? record.resonance * config.sustainAmplitude
+          : 0;
+
+      let nextAmp = clamp01(
+        Math.max(sustainFloor, couplingSnapshotAmps[i] + couplingDeltas[i])
+      );
+      if (nextAmp < 1e-5 && record.regime !== RESONANCE_REGIMES.MATCHED) {
+        nextAmp = 0;
+      }
+      record.amplitude = nextAmp;
+
+      // Idle neighbors excited via coupling enter DECAYING, never MATCHED.
+      if (record.regime === RESONANCE_REGIMES.IDLE && record.amplitude > 1e-4) {
+        record.regime = RESONANCE_REGIMES.DECAYING;
+      }
     }
   };
 
@@ -703,16 +889,6 @@ export function createResonanceSystem(options = {}) {
       // Advance phase deterministically, wrapped to [0, 2π)
       record.phase = (record.phase + record.angularFrequency * deltaTime) % TWO_PI;
 
-      // Update reusable standing-wave samples & nodes
-      updateStandingWave(record, config.maxDisplacement);
-
-      // Accumulate soundboard metrics
-      sumAmplitude += record.amplitude;
-      if (record.amplitude > peakAmplitude) {
-        peakAmplitude = record.amplitude;
-      }
-      sumResonance += record.resonance;
-      sumDissonance += record.dissonance;
       if (matchedCount > 0) {
         matchedStringCount += 1;
       }
@@ -721,8 +897,21 @@ export function createResonanceSystem(options = {}) {
       }
     }
 
-    // Hook placeholder for future explicit inter-string coupling step:
-    // if (explicitCouplings.length > 0) { ... }
+    // Propagate vibration amplitudes synchronously across explicit couplings
+    applyExplicitCouplings(deltaTime);
+
+    // Update standing waves and aggregate soundboard metrics from post-coupling amplitudes
+    for (let i = 0; i < orderedRecords.length; i += 1) {
+      const record = orderedRecords[i];
+      updateStandingWave(record, config.maxDisplacement);
+
+      sumAmplitude += record.amplitude;
+      if (record.amplitude > peakAmplitude) {
+        peakAmplitude = record.amplitude;
+      }
+      sumResonance += record.resonance;
+      sumDissonance += record.dissonance;
+    }
 
     const count = orderedRecords.length;
     soundboard.stringCount = count;
