@@ -538,3 +538,34 @@ test("validateLevelCouplings rejects invalid IDs, self-connections, duplicates, 
     TypeError
   );
 });
+
+test("levels 1-3 have disabled tides while levels 4-7 have exact normalized tide configs and defensive clones", () => {
+  for (let level = 1; level <= 3; level += 1) {
+    const cfg = getLevelConfigForLevel(level);
+    assert.equal(cfg.tide.enabled, false);
+    assert.equal(cfg.tide.strength, 0);
+  }
+
+  const expected = [
+    { level: 4, strength: 130, periodSeconds: 16, slackSeconds: 2, warningSeconds: 2, axis: { x: 1, y: 0 } },
+    { level: 5, strength: 170, periodSeconds: 14, slackSeconds: 1.8, warningSeconds: 2, axis: { x: 0.866, y: 0.5 } },
+    { level: 6, strength: 210, periodSeconds: 12, slackSeconds: 1.6, warningSeconds: 2, axis: { x: -0.78, y: 0.62 } },
+    { level: 7, strength: 240, periodSeconds: 11, slackSeconds: 1.5, warningSeconds: 2, axis: { x: 0.707, y: 0.707 } }
+  ];
+
+  for (const item of expected) {
+    const cfg = getLevelConfigForLevel(item.level);
+    assert.equal(cfg.tide.enabled, true);
+    assert.equal(cfg.tide.strength, item.strength);
+    assert.equal(cfg.tide.periodSeconds, item.periodSeconds);
+    assert.equal(cfg.tide.slackSeconds, item.slackSeconds);
+    assert.equal(cfg.tide.warningSeconds, item.warningSeconds);
+    const mag = Math.hypot(item.axis.x, item.axis.y);
+    assert.ok(Math.abs(cfg.tide.axis.x - item.axis.x / mag) < 1e-6);
+    assert.ok(Math.abs(cfg.tide.axis.y - item.axis.y / mag) < 1e-6);
+
+    cfg.tide.strength = 9999;
+    cfg.tide.axis.x = 0;
+    assert.equal(getLevelConfigForLevel(item.level).tide.strength, item.strength);
+  }
+});

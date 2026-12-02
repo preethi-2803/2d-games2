@@ -3,6 +3,7 @@ import { RATIO_MODES } from "../entities/monochord.js";
 import { BODY_TYPES } from "../physics/physicsBody.js";
 import { SHAPE_TYPES } from "../physics/collision.js";
 import { CONSTRAINT_TYPES } from "../physics/constraints.js";
+import { normalizeTideConfig } from "../physics/tideSystem.js";
 
 const SHARD_VISUALS = Object.freeze({
   RUBY: Object.freeze({
@@ -310,15 +311,21 @@ function createLevelConfig({
   strings,
   shards,
   couplings = [],
+  tide = { enabled: false },
   evaluation
 }) {
   const validatedCouplings = validateLevelCouplings(couplings, strings);
+  const normalizedTide = normalizeTideConfig(tide);
   return Object.freeze({
     level,
     name,
     strings: Object.freeze(strings.slice()),
     shards: Object.freeze(shards.slice()),
     couplings: Object.freeze(validatedCouplings),
+    tide: Object.freeze({
+      ...normalizedTide,
+      axis: Object.freeze({ ...normalizedTide.axis })
+    }),
     evaluation: Object.freeze({
       contactPadding: evaluation.contactPadding,
       includeStatic: evaluation.includeStatic
@@ -384,6 +391,17 @@ function cloneCouplingDescriptor(coupling) {
   };
 }
 
+function cloneTideDescriptor(tide) {
+  return {
+    enabled: tide.enabled,
+    axis: { x: tide.axis.x, y: tide.axis.y },
+    strength: tide.strength,
+    periodSeconds: tide.periodSeconds,
+    slackSeconds: tide.slackSeconds,
+    warningSeconds: tide.warningSeconds
+  };
+}
+
 function cloneLevelConfig(config) {
   return {
     level: config.level,
@@ -397,6 +415,7 @@ function cloneLevelConfig(config) {
     })),
     shards: config.shards.map(cloneShardDescriptor),
     couplings: config.couplings.map(cloneCouplingDescriptor),
+    tide: cloneTideDescriptor(config.tide),
     evaluation: {
       contactPadding: config.evaluation.contactPadding,
       includeStatic: config.evaluation.includeStatic
@@ -615,6 +634,14 @@ export const LEVEL_CONFIGS = Object.freeze([
       createCouplingDescriptor("l4-string-west", "l4-string-north-branch", 0.35, true),
       createCouplingDescriptor("l4-string-west", "l4-string-south-branch", 0.35, true)
     ],
+    tide: {
+      enabled: true,
+      axis: { x: 1, y: 0 },
+      strength: 130,
+      periodSeconds: 16,
+      slackSeconds: 2,
+      warningSeconds: 2
+    },
     evaluation: {
       contactPadding: 3,
       includeStatic: false
@@ -706,6 +733,14 @@ export const LEVEL_CONFIGS = Object.freeze([
       createCouplingDescriptor("l5-string-horizontal", "l5-string-descending", 0.32, true),
       createCouplingDescriptor("l5-string-ascending", "l5-string-descending", 0.32, true)
     ],
+    tide: {
+      enabled: true,
+      axis: { x: 0.866, y: 0.5 },
+      strength: 170,
+      periodSeconds: 14,
+      slackSeconds: 1.8,
+      warningSeconds: 2
+    },
     evaluation: {
       contactPadding: 2,
       includeStatic: false
@@ -817,6 +852,14 @@ export const LEVEL_CONFIGS = Object.freeze([
       createCouplingDescriptor("l6-string-reversed", "l6-string-vertical", 0.38, true),
       createCouplingDescriptor("l6-string-vertical", "l6-string-baseline", 0.38, true)
     ],
+    tide: {
+      enabled: true,
+      axis: { x: -0.78, y: 0.62 },
+      strength: 210,
+      periodSeconds: 12,
+      slackSeconds: 1.6,
+      warningSeconds: 2
+    },
     evaluation: {
       contactPadding: 2,
       includeStatic: false
@@ -952,6 +995,14 @@ export const LEVEL_CONFIGS = Object.freeze([
       createCouplingDescriptor("l7-string-vertical", "l7-string-diag-sw-ne", 0.2, true),
       createCouplingDescriptor("l7-string-diag-nw-se", "l7-string-diag-sw-ne", 0.2, true)
     ],
+    tide: {
+      enabled: true,
+      axis: { x: 0.707, y: 0.707 },
+      strength: 240,
+      periodSeconds: 11,
+      slackSeconds: 1.5,
+      warningSeconds: 2
+    },
     evaluation: {
       contactPadding: 0,
       includeStatic: false

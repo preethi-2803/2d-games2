@@ -556,4 +556,23 @@ test("gameplayRenderer draws soundboard glow with and without createRadialGradie
   assert.equal(JSON.stringify(resonanceState), resonanceBefore);
   assert.equal(JSON.stringify(evaluationState), evaluationBefore);
   assert.equal(JSON.stringify(shardManager.getShards().map((s) => s.body.position)), shardsBefore);
+
+  // Tide visual feedback: warning state renders amber outer ring & directional chevrons
+  const { ctx: tideCtx, ops: tideOps } = createSpyContext();
+  renderer.render(tideCtx, viewport, {
+    shardManager,
+    monochordSystem,
+    tideState: {
+      enabled: true,
+      phase: "ebb",
+      normalizedIntensity: 0.7,
+      direction: { x: -1, y: 0 },
+      isWarning: true,
+      warningProgress: 0.6
+    }
+  });
+  const warningStrokes = tideOps.filter(
+    (op) => op.op === "stroke" && typeof op.strokeStyle === "string" && op.strokeStyle.startsWith("rgba(240, 176, 96,")
+  );
+  assert.ok(warningStrokes.length >= 2);
 });

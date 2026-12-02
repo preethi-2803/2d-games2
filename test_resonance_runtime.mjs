@@ -384,6 +384,40 @@ test("runtime integrates resonanceSystem across all 7 levels, vibration, matchin
     assert.equal(stateMachine.runtime.resonance.soundboard.isResonant, false);
     assert.equal(stateMachine.runtime.sustainTime, 0);
     assert.equal(stateMachine.state, GAME_STATES.PLAYING);
+
+    // 10. Tide runtime integration: Level 2 stays calm, Level 4 activates tide, restart & MENU reset cleanly
+    assert.equal(stateMachine.runtime.tide.enabled, false);
+    assert.equal(stateMachine.runtime.tide.phase, "calm");
+    assert.equal(stateMachine.runtime.harmonicIntegrity, 1);
+
+    stateMachine.winLevel();
+    stateMachine.advanceFromWin(); // Level 3
+    assert.equal(stateMachine.level, 3);
+    assert.equal(stateMachine.runtime.tide.enabled, false);
+
+    stateMachine.winLevel();
+    stateMachine.advanceFromWin(); // Level 4
+    assert.equal(stateMachine.level, 4);
+    assert.equal(stateMachine.runtime.tide.enabled, true);
+    tick(30); // 0.5s
+    assert.equal(stateMachine.runtime.tide.phase, "ebb");
+    assert.ok(stateMachine.runtime.tide.normalizedIntensity > 0);
+    assert.equal(stateMachine.runtime.harmonicIntegrity, 1);
+
+    stateMachine.restartCurrentLevel();
+    assert.equal(stateMachine.runtime.tide.enabled, true);
+    assert.equal(stateMachine.runtime.tide.cycleProgress, 0);
+    assert.equal(stateMachine.runtime.harmonicIntegrity, 1);
+
+    // Win through Level 7 and return to MENU -> tide clears
+    for (let lvl = 4; lvl <= TOTAL_LEVELS; lvl += 1) {
+      stateMachine.winLevel();
+      stateMachine.advanceFromWin();
+    }
+    assert.equal(stateMachine.state, GAME_STATES.CAMPAIGN_DONE);
+    stateMachine.returnToMenu();
+    assert.equal(stateMachine.runtime.tide.enabled, false);
+    assert.equal(stateMachine.runtime.tide.phase, "calm");
   } finally {
     loop.stop();
     inputManager.destroy();

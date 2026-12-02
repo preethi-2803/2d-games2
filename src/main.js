@@ -24,6 +24,7 @@ import { createShardDragController } from "./entities/shardDragController.js";
 import { createMonochordString } from "./entities/monochord.js";
 import { createMonochordSystem } from "./entities/monochordSystem.js";
 import { createResonanceSystem } from "./physics/resonanceSystem.js";
+import { createTideSystem, stepHarmonicIntegrity } from "./physics/tideSystem.js";
 
 /**
  * Draw a concise state-specific overlay banner on top of the rose-window environment.
@@ -47,11 +48,23 @@ function drawStateOverlay(ctx, width, height, snapshot) {
       detail = `${totalLevels} Rose Windows · Press Start Game to begin`;
       accent = "#e0be78";
       break;
-    case GAME_STATES.PLAYING:
-      heading = `LEVEL ${level} / ${totalLevels}`;
-      detail = `Attempt ${attempt} · Elapsed ${runtime.elapsedTime.toFixed(1)}s`;
-      accent = "#8cc6ff";
+    case GAME_STATES.PLAYING: {
+      const tide = runtime.tide;
+      const integrity =
+        typeof runtime.harmonicIntegrity === "number" ? runtime.harmonicIntegrity : 1;
+      const integrityPct = Math.round(Math.min(1, Math.max(0, integrity)) * 100);
+      let tideLabel = "Calm";
+      if (tide && tide.enabled) {
+        const phaseLabel = String(tide.phase || "calm").toUpperCase();
+        tideLabel = tide.isWarning
+          ? `${phaseLabel} · REVERSING ${tide.secondsToReversal.toFixed(1)}s`
+          : phaseLabel;
+      }
+      heading = `LEVEL ${level} / ${totalLevels} · ${tideLabel}`;
+      detail = `Attempt ${attempt} · ${runtime.elapsedTime.toFixed(1)}s · Integrity ${integrityPct}%`;
+      accent = tide && tide.isWarning ? "#f0b060" : integrity < 0.35 ? "#f08a9d" : "#8cc6ff";
       break;
+    }
     case GAME_STATES.WON:
       heading = `LEVEL ${level} / ${totalLevels} HARMONIZED`;
       detail =
@@ -103,7 +116,21 @@ function drawStateOverlay(ctx, width, height, snapshot) {
 
   ctx.fillStyle = "rgba(242, 236, 225, 0.82)";
   ctx.font = '12px "Segoe UI", system-ui, sans-serif';
-  ctx.fillText(detail, cx, boxY + 47);
+  ctx.fillText(detail, cx, boxY + 45);
+
+  if (state === GAME_STATES.PLAYING) {
+    const integrity =
+      typeof runtime.harmonicIntegrity === "number"
+        ? Math.min(1, Math.max(0, runtime.harmonicIntegrity))
+        : 1;
+    const barWidth = Math.min(260, boxWidth - 48);
+    const barX = cx - barWidth * 0.5;
+    const barY = boxY + 57;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+    ctx.fillRect(barX, barY, barWidth, 4);
+    ctx.fillStyle = integrity < 0.35 ? "#f08a9d" : "#7be0be";
+    ctx.fillRect(barX, barY, barWidth * integrity, 4);
+  }
   ctx.restore();
 }
 
@@ -406,6 +433,7 @@ export function bootstrap() {
 
   let applyLevelConfig = () => {};
   const resonanceSystem = createResonanceSystem();
+  const tideSystem = createTideSystem();
 
   const stateMachine = createGameStateMachine({
     onChange: (snapshot) => {
@@ -419,7 +447,11 @@ export function bootstrap() {
         }
         if (snapshot.state === GAME_STATES.MENU) {
           resonanceSystem.clear();
+          tideSystem.clear();
           stateMachine.runtime.resonance = resonanceSystem.getSnapshot();
+          stateMachine.runtime.tide = tideSystem.getSnapshot();
+          stateMachine.runtime.tidePhase = 0;
+          stateMachine.runtime.harmonicIntegrity = 1;
         }
       }
     }
@@ -464,6 +496,7 @@ export function bootstrap() {
   });
 
   let sustainTimer = 0;
+  let dissonanceHoldTimer = 0;
 
   stateMachine.runtime.resonance = resonanceSystem.getSnapshot();
   stateMachine.runtime.sustainTime = 0;
@@ -474,11 +507,25 @@ export function bootstrap() {
     runtime.resonance = resonanceSystem.getSnapshot();
   });
 
+  stateMachine.runtime.tide = tideSystem.getSnapshot();
+  stateMachine.runtime.tidePhase = 0;
+  stateMachine.runtime.harmonicIntegrity = 1;
+  stateMachine.registerResetHandler("tide", ({ runtime }) => {
+    tideSystem.reset();
+    dissonanceHoldTimer = 0;
+    runtime.tidePhase = 0;
+    runtime.harmonicIntegrity = 1;
+    runtime.tide = tideSystem.getSnapshot();
+  });
+
   applyLevelConfig = (level) => {
     const config = getLevelConfigForLevel(level);
     evaluationTracker.reset();
     sustainTimer = 0;
+    dissonanceHoldTimer = 0;
     stateMachine.runtime.sustainTime = 0;
+    stateMachine.runtime.harmonicIntegrity = 1;
+    stateMachine.runtime.tidePhase = 0;
     activeEvaluationOptions.contactPadding = config.evaluation.contactPadding;
     activeEvaluationOptions.includeStatic = config.evaluation.includeStatic;
     for (const shardConfig of config.shards) {
@@ -514,6 +561,8 @@ export function bootstrap() {
     resonanceSystem.loadStrings(monochordSystem);
     resonanceSystem.setExplicitCouplings(config.couplings ?? []);
     stateMachine.runtime.resonance = resonanceSystem.getSnapshot();
+    tideSystem.configure(config.tide ?? { enabled: false });
+    stateMachine.runtime.tide = tideSystem.getSnapshot();
     return config;
   };
 
@@ -531,6 +580,9 @@ export function bootstrap() {
     if (dragController) {
       dragController.update(deltaTime);
     }
+    const tideSnapshot = tideSystem.update(deltaTime, shardManager);
+    stateMachine.runtime.tide = tideSnapshot;
+    stateMachine.runtime.tidePhase = tideSnapshot.cycleProgress;
     const stepResult = physicsWorld.step(deltaTime);
     const constraintResult = constraintRegistry.applyAll();
     const evaluationResult = monochordSystem.evaluate(
@@ -548,15 +600,31 @@ export function bootstrap() {
     });
 
     const soundboard = resonanceSystem.getSoundboardState();
+    const integrityStep = stepHarmonicIntegrity({
+      integrity: stateMachine.runtime.harmonicIntegrity,
+      dissonanceHoldTime: dissonanceHoldTimer,
+      deltaTime,
+      allMatched: evaluationTracker.state.allMatched,
+      soundboard,
+      tideState: tideSnapshot
+    });
+    dissonanceHoldTimer = integrityStep.dissonanceHoldTime;
+    stateMachine.runtime.harmonicIntegrity = integrityStep.harmonicIntegrity;
+
     if (evaluationTracker.state.allMatched && soundboard.isResonant) {
       sustainTimer += deltaTime;
       stateMachine.runtime.sustainTime = sustainTimer;
       if (sustainTimer >= VICTORY_SUSTAIN_SECONDS) {
         stateMachine.winLevel();
       }
-    } else if (sustainTimer !== 0) {
-      sustainTimer = 0;
-      stateMachine.runtime.sustainTime = 0;
+    } else {
+      if (sustainTimer !== 0) {
+        sustainTimer = 0;
+        stateMachine.runtime.sustainTime = 0;
+      }
+      if (integrityStep.isDepleted) {
+        stateMachine.loseLevel();
+      }
     }
   };
 
@@ -575,7 +643,8 @@ export function bootstrap() {
       shardManager,
       monochordSystem,
       evaluationState: evaluationTracker.state,
-      resonanceState: stateMachine.runtime.resonance
+      resonanceState: stateMachine.runtime.resonance,
+      tideState: stateMachine.runtime.tide
     });
     viewport.applyScreenTransform(stageRef.ctx);
     drawStateOverlay(stageRef.ctx, width, height, stateMachine.getSnapshot());

@@ -158,6 +158,77 @@ function traceStringPath(ctx, entry, resString) {
   ctx.lineTo(entry.endX, entry.endY);
 }
 
+function drawTideFeedback(ctx, viewport, tideState) {
+  if (!tideState || typeof tideState !== "object" || !tideState.enabled) {
+    return;
+  }
+
+  const worldWidth = typeof viewport.worldWidth === "number" ? viewport.worldWidth : 1280;
+  const worldHeight = typeof viewport.worldHeight === "number" ? viewport.worldHeight : 720;
+  const cx = worldWidth * 0.5;
+  const cy = worldHeight * 0.5;
+  const outerRadius = Math.min(worldWidth, worldHeight) * 0.455;
+  const intensity =
+    typeof tideState.normalizedIntensity === "number"
+      ? Math.min(1, Math.max(0, tideState.normalizedIntensity))
+      : 0;
+  const isWarning = Boolean(tideState.isWarning);
+  const warningProgress =
+    typeof tideState.warningProgress === "number"
+      ? Math.min(1, Math.max(0, tideState.warningProgress))
+      : 0;
+
+  ctx.save();
+
+  // Outer perimeter ring: calm blue in slack, brighter cyan in current, amber pulse in warning
+  const ringColor = isWarning
+    ? `rgba(240, 176, 96, ${(0.38 + warningProgress * 0.34).toFixed(3)})`
+    : tideState.phase === "slack"
+      ? "rgba(140, 198, 255, 0.22)"
+      : `rgba(110, 196, 245, ${(0.18 + intensity * 0.26).toFixed(3)})`;
+  ctx.strokeStyle = ringColor;
+  ctx.lineWidth = isWarning ? 2.5 : 1.5;
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerRadius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Directional chevrons on the outer rim along the active current vector
+  const dir = tideState.direction;
+  if (dir && typeof dir.x === "number" && typeof dir.y === "number" && intensity > 0.02) {
+    const mag = Math.hypot(dir.x, dir.y);
+    if (mag > 1e-6) {
+      const ux = dir.x / mag;
+      const uy = dir.y / mag;
+      const px = -uy;
+      const py = ux;
+      const chevronSize = 10 + intensity * 5;
+      const chevronColor = isWarning
+        ? `rgba(240, 176, 96, ${(0.55 + warningProgress * 0.35).toFixed(3)})`
+        : `rgba(140, 212, 255, ${(0.35 + intensity * 0.45).toFixed(3)})`;
+
+      ctx.strokeStyle = chevronColor;
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = "round";
+
+      const anchors = [1, -1];
+      for (let i = 0; i < anchors.length; i += 1) {
+        const s = anchors[i];
+        const tipX = cx + ux * (outerRadius * s + chevronSize * 0.5);
+        const tipY = cy + uy * (outerRadius * s + chevronSize * 0.5);
+        const baseX = tipX - ux * chevronSize;
+        const baseY = tipY - uy * chevronSize;
+        ctx.beginPath();
+        ctx.moveTo(baseX + px * chevronSize * 0.65, baseY + py * chevronSize * 0.65);
+        ctx.lineTo(tipX, tipY);
+        ctx.lineTo(baseX - px * chevronSize * 0.65, baseY - py * chevronSize * 0.65);
+        ctx.stroke();
+      }
+    }
+  }
+
+  ctx.restore();
+}
+
 function drawSoundboardGlow(ctx, viewport, soundboard) {
   if (!soundboard || typeof soundboard !== "object") {
     return;
@@ -428,7 +499,13 @@ function drawSoundboardGlow(ctx, viewport, soundboard) {
   const render = (
     ctx,
     viewport,
-    { shardManager = null, monochordSystem = null, evaluationState = null, resonanceState = null } = {}
+    {
+      shardManager = null,
+      monochordSystem = null,
+      evaluationState = null,
+      resonanceState = null,
+      tideState = null
+    } = {}
   ) => {
     assertRenderArguments(ctx, viewport);
 
@@ -462,6 +539,7 @@ function drawSoundboardGlow(ctx, viewport, soundboard) {
     viewport.applyWorldTransform(ctx);
     ctx.save();
     drawSoundboardGlow(ctx, viewport, soundboard);
+    drawTideFeedback(ctx, viewport, tideState);
     drawStringsAndTargets(ctx, strings, matchedTargetIds, resonanceStrings);
     drawShards(ctx, shards);
     ctx.restore();
