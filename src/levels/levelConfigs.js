@@ -1,0 +1,756 @@
+import { TOTAL_LEVELS } from "../core/gameState.js";
+import { RATIO_MODES } from "../entities/monochord.js";
+import { BODY_TYPES } from "../physics/physicsBody.js";
+import { SHAPE_TYPES } from "../physics/collision.js";
+
+const SHARD_VISUALS = Object.freeze({
+  RUBY: Object.freeze({
+    fillColor: "rgba(196, 54, 88, 0.72)",
+    strokeColor: "rgba(224, 190, 120, 0.85)",
+    glowColor: "rgba(224, 190, 120, 0.42)",
+    facetCount: 6,
+    opacity: 1
+  }),
+  SAPPHIRE: Object.freeze({
+    fillColor: "rgba(54, 118, 206, 0.72)",
+    strokeColor: "rgba(224, 190, 120, 0.85)",
+    glowColor: "rgba(140, 198, 255, 0.42)",
+    facetCount: 6,
+    opacity: 1
+  }),
+  GOLD: Object.freeze({
+    fillColor: "rgba(222, 178, 86, 0.76)",
+    strokeColor: "rgba(242, 236, 225, 0.88)",
+    glowColor: "rgba(224, 190, 120, 0.48)",
+    facetCount: 8,
+    opacity: 1
+  }),
+  EMERALD: Object.freeze({
+    fillColor: "rgba(42, 152, 126, 0.72)",
+    strokeColor: "rgba(224, 190, 120, 0.85)",
+    glowColor: "rgba(123, 224, 190, 0.4)",
+    facetCount: 5,
+    opacity: 1
+  }),
+  AMETHYST: Object.freeze({
+    fillColor: "rgba(142, 82, 194, 0.72)",
+    strokeColor: "rgba(224, 190, 120, 0.85)",
+    glowColor: "rgba(189, 148, 240, 0.4)",
+    facetCount: 6,
+    opacity: 1
+  }),
+  AMBER: Object.freeze({
+    fillColor: "rgba(208, 104, 64, 0.74)",
+    strokeColor: "rgba(224, 190, 120, 0.85)",
+    glowColor: "rgba(240, 168, 120, 0.4)",
+    facetCount: 5,
+    opacity: 1
+  }),
+  STATIC_LEAD: Object.freeze({
+    fillColor: "rgba(26, 32, 48, 0.9)",
+    strokeColor: "rgba(224, 190, 120, 0.72)",
+    glowColor: "rgba(224, 190, 120, 0.18)",
+    facetCount: 4,
+    opacity: 0.95
+  })
+});
+
+function createTargetDescriptor(id, numerator, denominator, tolerance) {
+  const target = {
+    id,
+    numerator,
+    denominator,
+    mode: RATIO_MODES.PART_TO_WHOLE
+  };
+  if (tolerance !== undefined) {
+    target.tolerance = tolerance;
+  }
+  return Object.freeze(target);
+}
+
+function createStringDescriptor({ id, x1, y1, x2, y2, tolerance, targets }) {
+  return Object.freeze({
+    id,
+    start: Object.freeze({ x: x1, y: y1 }),
+    end: Object.freeze({ x: x2, y: y2 }),
+    tolerance,
+    targets: Object.freeze(targets.slice())
+  });
+}
+
+function createShardDescriptor({
+  id,
+  shape,
+  x,
+  y,
+  mass,
+  linearDamping,
+  isStatic = false,
+  restitution = 0.1,
+  visual
+}) {
+  const descriptor = {
+    id,
+    shape: Object.freeze(shape),
+    position: Object.freeze({ x, y }),
+    velocity: Object.freeze({ x: 0, y: 0 }),
+    acceleration: Object.freeze({ x: 0, y: 0 }),
+    type: isStatic ? BODY_TYPES.STATIC : BODY_TYPES.DYNAMIC,
+    isStatic,
+    linearDamping: isStatic ? 0 : linearDamping,
+    offset: Object.freeze({ x: 0, y: 0 }),
+    restitution,
+    visual: Object.freeze({ ...visual })
+  };
+  if (!isStatic) {
+    descriptor.mass = mass;
+  }
+  return Object.freeze(descriptor);
+}
+
+function createCircleShardDescriptor({
+  id,
+  x,
+  y,
+  radius = 16,
+  mass = 1,
+  linearDamping = 6,
+  isStatic = false,
+  restitution = 0.1,
+  visual = SHARD_VISUALS.RUBY
+}) {
+  return createShardDescriptor({
+    id,
+    shape: { type: SHAPE_TYPES.CIRCLE, radius },
+    x,
+    y,
+    mass,
+    linearDamping,
+    isStatic,
+    restitution,
+    visual
+  });
+}
+
+function createAabbShardDescriptor({
+  id,
+  x,
+  y,
+  width = 28,
+  height = 28,
+  mass = 1.2,
+  linearDamping = 6.5,
+  isStatic = false,
+  restitution = 0.1,
+  visual = SHARD_VISUALS.SAPPHIRE
+}) {
+  return createShardDescriptor({
+    id,
+    shape: { type: SHAPE_TYPES.AABB, width, height },
+    x,
+    y,
+    mass,
+    linearDamping,
+    isStatic,
+    restitution,
+    visual
+  });
+}
+
+function createLevelConfig({
+  level,
+  name,
+  strings,
+  shards,
+  evaluation
+}) {
+  return Object.freeze({
+    level,
+    name,
+    strings: Object.freeze(strings.slice()),
+    shards: Object.freeze(shards.slice()),
+    evaluation: Object.freeze({
+      contactPadding: evaluation.contactPadding,
+      includeStatic: evaluation.includeStatic
+    })
+  });
+}
+
+function cloneTargetDescriptor(target) {
+  const cloned = {
+    id: target.id,
+    numerator: target.numerator,
+    denominator: target.denominator,
+    mode: target.mode
+  };
+  if (target.tolerance !== undefined) {
+    cloned.tolerance = target.tolerance;
+  }
+  return cloned;
+}
+
+function cloneShardDescriptor(shard) {
+  const cloned = {
+    id: shard.id,
+    shape: { ...shard.shape },
+    position: { x: shard.position.x, y: shard.position.y },
+    velocity: { x: shard.velocity.x, y: shard.velocity.y },
+    acceleration: { x: shard.acceleration.x, y: shard.acceleration.y },
+    type: shard.type,
+    isStatic: shard.isStatic,
+    linearDamping: shard.linearDamping,
+    offset: { x: shard.offset.x, y: shard.offset.y },
+    restitution: shard.restitution,
+    visual: { ...shard.visual }
+  };
+  if (shard.mass !== undefined) {
+    cloned.mass = shard.mass;
+  }
+  return cloned;
+}
+
+function cloneLevelConfig(config) {
+  return {
+    level: config.level,
+    name: config.name,
+    strings: config.strings.map((str) => ({
+      id: str.id,
+      start: { x: str.start.x, y: str.start.y },
+      end: { x: str.end.x, y: str.end.y },
+      tolerance: str.tolerance,
+      targets: str.targets.map(cloneTargetDescriptor)
+    })),
+    shards: config.shards.map(cloneShardDescriptor),
+    evaluation: {
+      contactPadding: config.evaluation.contactPadding,
+      includeStatic: config.evaluation.includeStatic
+    }
+  };
+}
+
+/**
+ * Declarative gameplay configurations for all 7 campaign levels in
+ * 1280x720 world coordinates, aligned with ROSE_WINDOW_LAYOUTS.
+ */
+export const LEVEL_CONFIGS = Object.freeze([
+  // Level 1: First Resonance — one shard, one 1:2 target
+  createLevelConfig({
+    level: 1,
+    name: "First Resonance",
+    strings: [
+      createStringDescriptor({
+        id: "l1-string-main",
+        x1: 340,
+        y1: 360,
+        x2: 940,
+        y2: 360,
+        tolerance: 0.025,
+        targets: [createTargetDescriptor("l1-target-half", 1, 2)]
+      })
+    ],
+    shards: [
+      createCircleShardDescriptor({
+        id: "l1-shard-1",
+        x: 440,
+        y: 360,
+        radius: 18,
+        mass: 1,
+        linearDamping: 6,
+        visual: SHARD_VISUALS.RUBY
+      })
+    ],
+    evaluation: {
+      contactPadding: 4,
+      includeStatic: false
+    }
+  }),
+
+  // Level 2: Twin Frequencies — two shards, two simultaneous targets
+  createLevelConfig({
+    level: 2,
+    name: "Twin Frequencies",
+    strings: [
+      createStringDescriptor({
+        id: "l2-string-upper",
+        x1: 380,
+        y1: 270,
+        x2: 900,
+        y2: 270,
+        tolerance: 0.022,
+        targets: [createTargetDescriptor("l2-target-upper-third", 1, 3)]
+      }),
+      createStringDescriptor({
+        id: "l2-string-lower",
+        x1: 380,
+        y1: 450,
+        x2: 900,
+        y2: 450,
+        tolerance: 0.022,
+        targets: [createTargetDescriptor("l2-target-lower-two-thirds", 2, 3)]
+      })
+    ],
+    shards: [
+      createCircleShardDescriptor({
+        id: "l2-shard-1",
+        x: 450,
+        y: 270,
+        radius: 17,
+        mass: 1,
+        linearDamping: 6,
+        visual: SHARD_VISUALS.SAPPHIRE
+      }),
+      createCircleShardDescriptor({
+        id: "l2-shard-2",
+        x: 830,
+        y: 450,
+        radius: 17,
+        mass: 1,
+        linearDamping: 6,
+        visual: SHARD_VISUALS.EMERALD
+      })
+    ],
+    evaluation: {
+      contactPadding: 4,
+      includeStatic: false
+    }
+  }),
+
+  // Level 3: Broken Symmetry — angled asymmetrical channel, one 1:3 target
+  createLevelConfig({
+    level: 3,
+    name: "Broken Symmetry",
+    strings: [
+      createStringDescriptor({
+        id: "l3-string-diagonal",
+        x1: 380,
+        y1: 260,
+        x2: 760,
+        y2: 480,
+        tolerance: 0.02,
+        targets: [createTargetDescriptor("l3-target-third", 1, 3)]
+      })
+    ],
+    shards: [
+      createAabbShardDescriptor({
+        id: "l3-shard-1",
+        x: 690,
+        y: 440,
+        width: 30,
+        height: 30,
+        mass: 1.2,
+        linearDamping: 6.5,
+        visual: SHARD_VISUALS.AMBER
+      }),
+      createCircleShardDescriptor({
+        id: "l3-shard-anchor",
+        x: 830,
+        y: 360,
+        radius: 16,
+        isStatic: true,
+        visual: SHARD_VISUALS.STATIC_LEAD
+      })
+    ],
+    evaluation: {
+      contactPadding: 3,
+      includeStatic: false
+    }
+  }),
+
+  // Level 4: Tidal Labyrinth — 3 strings across branching channels + static center gate
+  createLevelConfig({
+    level: 4,
+    name: "Tidal Labyrinth",
+    strings: [
+      createStringDescriptor({
+        id: "l4-string-west",
+        x1: 350,
+        y1: 360,
+        x2: 535,
+        y2: 360,
+        tolerance: 0.02,
+        targets: [createTargetDescriptor("l4-target-west-half", 1, 2)]
+      }),
+      createStringDescriptor({
+        id: "l4-string-north-branch",
+        x1: 745,
+        y1: 300,
+        x2: 930,
+        y2: 230,
+        tolerance: 0.02,
+        targets: [createTargetDescriptor("l4-target-north-quarter", 1, 4)]
+      }),
+      createStringDescriptor({
+        id: "l4-string-south-branch",
+        x1: 745,
+        y1: 420,
+        x2: 930,
+        y2: 490,
+        tolerance: 0.02,
+        targets: [createTargetDescriptor("l4-target-south-three-quarters", 3, 4)]
+      })
+    ],
+    shards: [
+      createCircleShardDescriptor({
+        id: "l4-shard-1",
+        x: 385,
+        y: 360,
+        radius: 16,
+        mass: 1,
+        linearDamping: 6,
+        visual: SHARD_VISUALS.SAPPHIRE
+      }),
+      createAabbShardDescriptor({
+        id: "l4-shard-2",
+        x: 640,
+        y: 305,
+        width: 28,
+        height: 28,
+        mass: 1.15,
+        linearDamping: 6.5,
+        visual: SHARD_VISUALS.EMERALD
+      }),
+      createCircleShardDescriptor({
+        id: "l4-shard-3",
+        x: 640,
+        y: 415,
+        radius: 16,
+        mass: 1,
+        linearDamping: 6,
+        visual: SHARD_VISUALS.GOLD
+      }),
+      createAabbShardDescriptor({
+        id: "l4-shard-gate",
+        x: 640,
+        y: 360,
+        width: 34,
+        height: 34,
+        isStatic: true,
+        visual: SHARD_VISUALS.STATIC_LEAD
+      })
+    ],
+    evaluation: {
+      contactPadding: 3,
+      includeStatic: false
+    }
+  }),
+
+  // Level 5: Harmonic Convergence — 3 intersecting strings, 4 targets, 4 dynamic shards
+  createLevelConfig({
+    level: 5,
+    name: "Harmonic Convergence",
+    strings: [
+      createStringDescriptor({
+        id: "l5-string-horizontal",
+        x1: 370,
+        y1: 360,
+        x2: 910,
+        y2: 360,
+        tolerance: 0.018,
+        targets: [
+          createTargetDescriptor("l5-target-horiz-one-third", 1, 3),
+          createTargetDescriptor("l5-target-horiz-two-thirds", 2, 3)
+        ]
+      }),
+      createStringDescriptor({
+        id: "l5-string-ascending",
+        x1: 510,
+        y1: 585,
+        x2: 770,
+        y2: 135,
+        tolerance: 0.018,
+        targets: [createTargetDescriptor("l5-target-asc-two-fifths", 2, 5)]
+      }),
+      createStringDescriptor({
+        id: "l5-string-descending",
+        x1: 510,
+        y1: 135,
+        x2: 770,
+        y2: 585,
+        tolerance: 0.018,
+        targets: [createTargetDescriptor("l5-target-desc-three-fifths", 3, 5)]
+      })
+    ],
+    shards: [
+      createCircleShardDescriptor({
+        id: "l5-shard-1",
+        x: 420,
+        y: 360,
+        radius: 15,
+        mass: 1,
+        linearDamping: 6,
+        visual: SHARD_VISUALS.GOLD
+      }),
+      createCircleShardDescriptor({
+        id: "l5-shard-2",
+        x: 860,
+        y: 360,
+        radius: 15,
+        mass: 1,
+        linearDamping: 6,
+        visual: SHARD_VISUALS.RUBY
+      }),
+      createAabbShardDescriptor({
+        id: "l5-shard-3",
+        x: 540,
+        y: 533,
+        width: 28,
+        height: 28,
+        mass: 1.2,
+        linearDamping: 6.5,
+        visual: SHARD_VISUALS.SAPPHIRE
+      }),
+      createAabbShardDescriptor({
+        id: "l5-shard-4",
+        x: 540,
+        y: 187,
+        width: 28,
+        height: 28,
+        mass: 1.2,
+        linearDamping: 6.5,
+        visual: SHARD_VISUALS.GOLD
+      })
+    ],
+    evaluation: {
+      contactPadding: 2,
+      includeStatic: false
+    }
+  }),
+
+  // Level 6: The Reversing Axis — 3 asymmetrically oriented strings (one reversed), 5 targets
+  createLevelConfig({
+    level: 6,
+    name: "The Reversing Axis",
+    strings: [
+      createStringDescriptor({
+        id: "l6-string-reversed",
+        x1: 860,
+        y1: 210,
+        x2: 420,
+        y2: 490,
+        tolerance: 0.016,
+        targets: [
+          createTargetDescriptor("l6-target-rev-quarter", 1, 4),
+          createTargetDescriptor("l6-target-rev-three-quarters", 3, 4)
+        ]
+      }),
+      createStringDescriptor({
+        id: "l6-string-vertical",
+        x1: 650,
+        y1: 150,
+        x2: 650,
+        y2: 570,
+        tolerance: 0.016,
+        targets: [createTargetDescriptor("l6-target-vert-two-fifths", 2, 5)]
+      }),
+      createStringDescriptor({
+        id: "l6-string-baseline",
+        x1: 430,
+        y1: 520,
+        x2: 880,
+        y2: 520,
+        tolerance: 0.016,
+        targets: [
+          createTargetDescriptor("l6-target-base-three-eighths", 3, 8),
+          createTargetDescriptor("l6-target-base-five-eighths", 5, 8)
+        ]
+      })
+    ],
+    shards: [
+      createCircleShardDescriptor({
+        id: "l6-shard-1",
+        x: 816,
+        y: 238,
+        radius: 15,
+        mass: 1,
+        linearDamping: 6,
+        visual: SHARD_VISUALS.AMETHYST
+      }),
+      createCircleShardDescriptor({
+        id: "l6-shard-2",
+        x: 464,
+        y: 462,
+        radius: 15,
+        mass: 1,
+        linearDamping: 6,
+        visual: SHARD_VISUALS.AMBER
+      }),
+      createAabbShardDescriptor({
+        id: "l6-shard-3",
+        x: 650,
+        y: 192,
+        width: 26,
+        height: 26,
+        mass: 1.25,
+        linearDamping: 6.5,
+        visual: SHARD_VISUALS.EMERALD
+      }),
+      createCircleShardDescriptor({
+        id: "l6-shard-4",
+        x: 475,
+        y: 520,
+        radius: 15,
+        mass: 1,
+        linearDamping: 6,
+        visual: SHARD_VISUALS.RUBY
+      }),
+      createCircleShardDescriptor({
+        id: "l6-shard-5",
+        x: 835,
+        y: 520,
+        radius: 15,
+        mass: 1,
+        linearDamping: 6,
+        visual: SHARD_VISUALS.AMETHYST
+      }),
+      createAabbShardDescriptor({
+        id: "l6-shard-anchor",
+        x: 465,
+        y: 240,
+        width: 32,
+        height: 32,
+        isStatic: true,
+        visual: SHARD_VISUALS.STATIC_LEAD
+      })
+    ],
+    evaluation: {
+      contactPadding: 2,
+      includeStatic: false
+    }
+  }),
+
+  // Level 7: Kaleido Monochord — 4-string radial finale, 6 targets, precision tolerance
+  createLevelConfig({
+    level: 7,
+    name: "Kaleido Monochord",
+    strings: [
+      createStringDescriptor({
+        id: "l7-string-horizontal",
+        x1: 350,
+        y1: 360,
+        x2: 930,
+        y2: 360,
+        tolerance: 0.015,
+        targets: [
+          createTargetDescriptor("l7-target-horiz-one-third", 1, 3),
+          createTargetDescriptor("l7-target-horiz-two-thirds", 2, 3)
+        ]
+      }),
+      createStringDescriptor({
+        id: "l7-string-vertical",
+        x1: 640,
+        y1: 110,
+        x2: 640,
+        y2: 610,
+        tolerance: 0.015,
+        targets: [
+          createTargetDescriptor("l7-target-vert-quarter", 1, 4),
+          createTargetDescriptor("l7-target-vert-three-quarters", 3, 4)
+        ]
+      }),
+      createStringDescriptor({
+        id: "l7-string-diag-nw-se",
+        x1: 445,
+        y1: 165,
+        x2: 835,
+        y2: 555,
+        tolerance: 0.015,
+        targets: [createTargetDescriptor("l7-target-diag1-two-fifths", 2, 5)]
+      }),
+      createStringDescriptor({
+        id: "l7-string-diag-sw-ne",
+        x1: 445,
+        y1: 555,
+        x2: 835,
+        y2: 165,
+        tolerance: 0.015,
+        targets: [createTargetDescriptor("l7-target-diag2-three-fifths", 3, 5)]
+      })
+    ],
+    shards: [
+      createCircleShardDescriptor({
+        id: "l7-shard-1",
+        x: 390,
+        y: 360,
+        radius: 15,
+        mass: 1,
+        linearDamping: 6,
+        visual: SHARD_VISUALS.RUBY
+      }),
+      createCircleShardDescriptor({
+        id: "l7-shard-2",
+        x: 890,
+        y: 360,
+        radius: 15,
+        mass: 1,
+        linearDamping: 6,
+        visual: SHARD_VISUALS.SAPPHIRE
+      }),
+      createAabbShardDescriptor({
+        id: "l7-shard-3",
+        x: 640,
+        y: 155,
+        width: 26,
+        height: 26,
+        mass: 1.2,
+        linearDamping: 6.5,
+        visual: SHARD_VISUALS.GOLD
+      }),
+      createAabbShardDescriptor({
+        id: "l7-shard-4",
+        x: 640,
+        y: 565,
+        width: 26,
+        height: 26,
+        mass: 1.2,
+        linearDamping: 6.5,
+        visual: SHARD_VISUALS.EMERALD
+      }),
+      createCircleShardDescriptor({
+        id: "l7-shard-5",
+        x: 484,
+        y: 204,
+        radius: 14,
+        mass: 1.1,
+        linearDamping: 6.2,
+        visual: SHARD_VISUALS.AMETHYST
+      }),
+      createCircleShardDescriptor({
+        id: "l7-shard-6",
+        x: 484,
+        y: 516,
+        radius: 14,
+        mass: 1.1,
+        linearDamping: 6.2,
+        visual: SHARD_VISUALS.AMBER
+      }),
+      createAabbShardDescriptor({
+        id: "l7-shard-core",
+        x: 640,
+        y: 360,
+        width: 32,
+        height: 32,
+        isStatic: true,
+        visual: SHARD_VISUALS.STATIC_LEAD
+      })
+    ],
+    evaluation: {
+      contactPadding: 0,
+      includeStatic: false
+    }
+  })
+]);
+
+/**
+ * Return a defensive copy of the declarative gameplay configuration for a 1-based level (1..7).
+ *
+ * @param {number} level Integer level number in [1, TOTAL_LEVELS]
+ */
+export function getLevelConfigForLevel(level) {
+  if (typeof level !== "number" || !Number.isFinite(level)) {
+    throw new TypeError("level must be a finite number.");
+  }
+  if (!Number.isInteger(level) || level < 1 || level > TOTAL_LEVELS) {
+    throw new RangeError(`level must be an integer between 1 and ${TOTAL_LEVELS}.`);
+  }
+  return cloneLevelConfig(LEVEL_CONFIGS[level - 1]);
+}
