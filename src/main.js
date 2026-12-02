@@ -7,10 +7,20 @@ import {
   createRoseWindowRenderer
 } from "./render/roseWindowRenderer.js";
 import { getRoseWindowLayoutForLevel } from "./levels/roseWindowLayouts.js";
+import { getLevelConfigForLevel } from "./levels/levelConfigs.js";
 import { createPhysicsWorld } from "./physics/physicsWorld.js";
-import { createConstraintRegistry } from "./physics/constraints.js";
+import {
+  CONSTRAINT_TYPES,
+  createBoxConstraint,
+  createConstraintRegistry,
+  createHorizontalConstraint,
+  createLineConstraint,
+  createVerticalConstraint
+} from "./physics/constraints.js";
+import { createShard } from "./entities/shard.js";
 import { createShardManager } from "./entities/shardManager.js";
 import { createShardDragController } from "./entities/shardDragController.js";
+import { createMonochordString } from "./entities/monochord.js";
 import { createMonochordSystem } from "./entities/monochordSystem.js";
 
 /**
@@ -244,6 +254,28 @@ function initControls(stateMachine) {
   return syncControls;
 }
 
+/**
+ * Normalize a declarative constraint descriptor into a validated physics constraint.
+ * @param {object} descriptor
+ */
+function normalizeConfiguredConstraint(descriptor) {
+  if (!descriptor || typeof descriptor !== "object") {
+    throw new TypeError("Configured constraint descriptor must be an object.");
+  }
+  switch (descriptor.type) {
+    case CONSTRAINT_TYPES.LINE:
+      return createLineConstraint(descriptor);
+    case CONSTRAINT_TYPES.BOX:
+      return createBoxConstraint(descriptor);
+    case "horizontal":
+      return createHorizontalConstraint(descriptor);
+    case "vertical":
+      return createVerticalConstraint(descriptor);
+    default:
+      throw new RangeError(`Unsupported configured constraint type: ${String(descriptor.type)}.`);
+  }
+}
+
 let hasBootstrapped = false;
 
 /**
@@ -278,11 +310,15 @@ function bootstrap() {
     activeLayoutKey = nextLayoutKey;
   };
 
+  let applyLevelConfig = () => {};
+
   const stateMachine = createGameStateMachine({
     onChange: (snapshot) => {
       syncControls(snapshot);
       syncEnvironmentLayout(snapshot);
-      if (dragController && snapshot.state !== GAME_STATES.PLAYING) {
+      if (snapshot.state === GAME_STATES.PLAYING) {
+        applyLevelConfig(snapshot.level);
+      } else if (dragController) {
         dragController.reset();
       }
     }
@@ -314,6 +350,41 @@ function bootstrap() {
     monochordSystem.clear();
     runtime.monochord = monochordSystem;
   });
+
+  applyLevelConfig = (level) => {
+    const config = getLevelConfigForLevel(level);
+    for (const shardConfig of config.shards) {
+      const shard = createShard(shardConfig);
+      shardManager.addShard(shard);
+      if (shardConfig.constraint) {
+        constraintRegistry.bindBody(
+          shard.body,
+          normalizeConfiguredConstraint(shardConfig.constraint)
+        );
+      }
+    }
+    if (Array.isArray(config.constraints)) {
+      for (const entry of config.constraints) {
+        if (!entry || typeof entry !== "object" || typeof entry.shardId !== "string") {
+          throw new TypeError("Each configured level constraint must specify a shardId.");
+        }
+        const shard = shardManager.getShard(entry.shardId);
+        if (!shard) {
+          throw new Error(
+            `Constraint references unknown shard "${entry.shardId}" in level ${config.level}.`
+          );
+        }
+        constraintRegistry.bindBody(
+          shard.body,
+          normalizeConfiguredConstraint(entry.constraint ?? entry)
+        );
+      }
+    }
+    for (const stringConfig of config.strings) {
+      monochordSystem.addString(createMonochordString(stringConfig));
+    }
+    return config;
+  };
 
   syncControls = initControls(stateMachine);
 
