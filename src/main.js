@@ -1,5 +1,6 @@
 import { createGameLoop } from "./core/gameLoop.js";
 import { createGameStateMachine, GAME_STATES } from "./core/gameState.js";
+import { createInputManager } from "./core/inputManager.js";
 
 const STAINED_GLASS_PALETTE = [
   "rgba(196, 54, 88, 0.62)",
@@ -294,6 +295,7 @@ function initCanvasStage(onStageResize) {
   syncSize();
 
   return {
+    canvas,
     ctx,
     syncSize
   };
@@ -377,6 +379,7 @@ function bootstrap() {
 
   let stageRef = null;
   let loop = null;
+  let inputManager = null;
   let syncControls = () => {};
 
   const stateMachine = createGameStateMachine({
@@ -417,6 +420,11 @@ function bootstrap() {
     const alpha = loop ? loop.interpolationAlpha : 0;
     render(alpha);
   });
+
+  inputManager = createInputManager({
+    canvas: stageRef.canvas
+  });
+  inputManager.init();
 
   loop = createGameLoop({
     update,
