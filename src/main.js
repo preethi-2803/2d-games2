@@ -2,7 +2,11 @@ import { createGameLoop } from "./core/gameLoop.js";
 import { createGameStateMachine, GAME_STATES } from "./core/gameState.js";
 import { createInputManager } from "./core/inputManager.js";
 import { createViewport } from "./render/viewport.js";
-import { createRoseWindowRenderer } from "./render/roseWindowRenderer.js";
+import {
+  DEFAULT_ROSE_WINDOW_LAYOUT,
+  createRoseWindowRenderer
+} from "./render/roseWindowRenderer.js";
+import { getRoseWindowLayoutForLevel } from "./levels/roseWindowLayouts.js";
 import { createPhysicsWorld } from "./physics/physicsWorld.js";
 import { createConstraintRegistry } from "./physics/constraints.js";
 import { createShardManager } from "./entities/shardManager.js";
@@ -258,10 +262,26 @@ function bootstrap() {
   let syncControls = () => {};
   const viewport = createViewport();
   const roseWindowRenderer = createRoseWindowRenderer();
+  let activeLayoutKey = "default";
+
+  const syncEnvironmentLayout = (snapshot) => {
+    const nextLayoutKey =
+      snapshot.state === GAME_STATES.MENU ? "default" : `level-${snapshot.level}`;
+    if (nextLayoutKey === activeLayoutKey) {
+      return;
+    }
+    roseWindowRenderer.setLayout(
+      snapshot.state === GAME_STATES.MENU
+        ? DEFAULT_ROSE_WINDOW_LAYOUT
+        : getRoseWindowLayoutForLevel(snapshot.level)
+    );
+    activeLayoutKey = nextLayoutKey;
+  };
 
   const stateMachine = createGameStateMachine({
     onChange: (snapshot) => {
       syncControls(snapshot);
+      syncEnvironmentLayout(snapshot);
       if (dragController && snapshot.state !== GAME_STATES.PLAYING) {
         dragController.reset();
       }
