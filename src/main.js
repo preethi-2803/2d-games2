@@ -2,6 +2,7 @@ import { createGameLoop } from "./core/gameLoop.js";
 import { createGameStateMachine, GAME_STATES } from "./core/gameState.js";
 import { createInputManager } from "./core/inputManager.js";
 import { createViewport } from "./render/viewport.js";
+import { createPhysicsWorld } from "./physics/physicsWorld.js";
 
 const STAINED_GLASS_PALETTE = [
   "rgba(196, 54, 88, 0.62)",
@@ -396,6 +397,11 @@ function bootstrap() {
     }
   });
 
+  const physicsWorld = createPhysicsWorld();
+  stateMachine.registerResetHandler("physics", () => {
+    physicsWorld.clear();
+  });
+
   syncControls = initControls(stateMachine);
 
   /**
@@ -407,6 +413,7 @@ function bootstrap() {
       return;
     }
     stateMachine.runtime.elapsedTime += deltaTime;
+    physicsWorld.step(deltaTime);
   };
 
   /**
@@ -441,6 +448,14 @@ function bootstrap() {
 
   render(0);
   loop.start();
+
+  return {
+    stateMachine,
+    loop,
+    inputManager,
+    viewport,
+    physicsWorld
+  };
 }
 
 bootstrap();
