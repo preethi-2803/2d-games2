@@ -23,6 +23,7 @@ import { createShardManager } from "./entities/shardManager.js";
 import { createShardDragController } from "./entities/shardDragController.js";
 import { createMonochordString } from "./entities/monochord.js";
 import { createMonochordSystem } from "./entities/monochordSystem.js";
+import { createResonanceSystem } from "./physics/resonanceSystem.js";
 
 /**
  * Draw a concise state-specific overlay banner on top of the rose-window environment.
@@ -399,6 +400,7 @@ export function bootstrap() {
   };
 
   let applyLevelConfig = () => {};
+  const resonanceSystem = createResonanceSystem();
 
   const stateMachine = createGameStateMachine({
     onChange: (snapshot) => {
@@ -406,8 +408,14 @@ export function bootstrap() {
       syncEnvironmentLayout(snapshot);
       if (snapshot.state === GAME_STATES.PLAYING) {
         applyLevelConfig(snapshot.level);
-      } else if (dragController) {
-        dragController.reset();
+      } else {
+        if (dragController) {
+          dragController.reset();
+        }
+        if (snapshot.state === GAME_STATES.MENU) {
+          resonanceSystem.clear();
+          stateMachine.runtime.resonance = resonanceSystem.getSnapshot();
+        }
       }
     }
   });
@@ -450,6 +458,12 @@ export function bootstrap() {
     runtime.evaluation = evaluationTracker.state;
   });
 
+  stateMachine.runtime.resonance = resonanceSystem.getSnapshot();
+  stateMachine.registerResetHandler("resonance", ({ runtime }) => {
+    resonanceSystem.reset();
+    runtime.resonance = resonanceSystem.getSnapshot();
+  });
+
   applyLevelConfig = (level) => {
     const config = getLevelConfigForLevel(level);
     evaluationTracker.reset();
@@ -485,6 +499,8 @@ export function bootstrap() {
     for (const stringConfig of config.strings) {
       monochordSystem.addString(createMonochordString(stringConfig));
     }
+    resonanceSystem.loadStrings(monochordSystem);
+    stateMachine.runtime.resonance = resonanceSystem.getSnapshot();
     return config;
   };
 
@@ -502,11 +518,21 @@ export function bootstrap() {
     if (dragController) {
       dragController.update(deltaTime);
     }
-    physicsWorld.step(deltaTime);
-    constraintRegistry.applyAll();
-    evaluationTracker.record(
-      monochordSystem.evaluate(shardManager, activeEvaluationOptions)
+    const stepResult = physicsWorld.step(deltaTime);
+    const constraintResult = constraintRegistry.applyAll();
+    const evaluationResult = monochordSystem.evaluate(
+      shardManager,
+      activeEvaluationOptions
     );
+    evaluationTracker.record(evaluationResult);
+    stateMachine.runtime.resonance = resonanceSystem.update(deltaTime, {
+      shardsOrManager: shardManager,
+      evaluationResult,
+      contactPadding: activeEvaluationOptions.contactPadding,
+      includeStatic: activeEvaluationOptions.includeStatic,
+      collisions: stepResult.collisions,
+      constraintResults: constraintResult.results
+    });
   };
 
   /**
@@ -565,7 +591,11 @@ export function bootstrap() {
     shardManager,
     dragController,
     monochordSystem,
-    evaluationState: evaluationTracker.state
+    evaluationState: evaluationTracker.state,
+    resonanceSystem,
+    get resonanceState() {
+      return stateMachine.runtime.resonance;
+    }
   };
 }
 
