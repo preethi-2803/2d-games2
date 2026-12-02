@@ -3,6 +3,7 @@ import { createGameStateMachine, GAME_STATES } from "./core/gameState.js";
 import { createInputManager } from "./core/inputManager.js";
 import { createViewport } from "./render/viewport.js";
 import { createPhysicsWorld } from "./physics/physicsWorld.js";
+import { createShardManager } from "./entities/shardManager.js";
 
 const STAINED_GLASS_PALETTE = [
   "rgba(196, 54, 88, 0.62)",
@@ -402,6 +403,13 @@ function bootstrap() {
     physicsWorld.clear();
   });
 
+  const shardManager = createShardManager({ physicsWorld });
+  stateMachine.runtime.shards = shardManager;
+  stateMachine.registerResetHandler("shards", ({ runtime }) => {
+    shardManager.clear();
+    runtime.shards = shardManager;
+  });
+
   syncControls = initControls(stateMachine);
 
   /**
@@ -454,7 +462,8 @@ function bootstrap() {
     loop,
     inputManager,
     viewport,
-    physicsWorld
+    physicsWorld,
+    shardManager
   };
 }
 
