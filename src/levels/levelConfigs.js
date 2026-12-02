@@ -204,18 +204,121 @@ function createAabbShardDescriptor({
   });
 }
 
+function createCouplingDescriptor(fromStringId, toStringId, factor, bidirectional = true) {
+  return Object.freeze({
+    fromStringId,
+    toStringId,
+    factor,
+    bidirectional
+  });
+}
+
+/**
+ * Validate declarative inter-string coupling descriptors against a level's strings.
+ *
+ * @param {unknown} couplings
+ * @param {Array<{ id: string }>} strings
+ * @returns {Array<{ fromStringId: string, toStringId: string, factor: number, bidirectional: boolean }>}
+ */
+export function validateLevelCouplings(couplings, strings) {
+  if (!Array.isArray(strings)) {
+    throw new TypeError("strings must be an array.");
+  }
+  const stringIds = new Set();
+  for (let i = 0; i < strings.length; i += 1) {
+    const str = strings[i];
+    if (!str || typeof str !== "object" || typeof str.id !== "string" || str.id.trim().length === 0) {
+      throw new TypeError(`strings[${i}] must expose a non-empty string id.`);
+    }
+    stringIds.add(str.id);
+  }
+
+  if (couplings === undefined) {
+    return [];
+  }
+  if (!Array.isArray(couplings)) {
+    throw new TypeError("couplings must be an array when provided.");
+  }
+
+  const seenDirectedPairs = new Set();
+  const normalized = new Array(couplings.length);
+
+  for (let i = 0; i < couplings.length; i += 1) {
+    const entry = couplings[i];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new TypeError(`couplings[${i}] must be a plain coupling object.`);
+    }
+
+    const { fromStringId, toStringId, factor, bidirectional = true } = entry;
+    if (typeof fromStringId !== "string" || fromStringId.trim().length === 0) {
+      throw new TypeError(`couplings[${i}].fromStringId must be a non-empty string.`);
+    }
+    if (typeof toStringId !== "string" || toStringId.trim().length === 0) {
+      throw new TypeError(`couplings[${i}].toStringId must be a non-empty string.`);
+    }
+    if (!stringIds.has(fromStringId)) {
+      throw new RangeError(
+        `couplings[${i}].fromStringId "${fromStringId}" does not match any string in this level.`
+      );
+    }
+    if (!stringIds.has(toStringId)) {
+      throw new RangeError(
+        `couplings[${i}].toStringId "${toStringId}" does not match any string in this level.`
+      );
+    }
+    if (fromStringId === toStringId) {
+      throw new RangeError(
+        `couplings[${i}] cannot self-connect string "${fromStringId}".`
+      );
+    }
+    if (typeof factor !== "number" || !Number.isFinite(factor)) {
+      throw new TypeError(`couplings[${i}].factor must be a finite number.`);
+    }
+    if (factor < 0 || factor > 1) {
+      throw new RangeError(`couplings[${i}].factor must be in [0, 1].`);
+    }
+    if (typeof bidirectional !== "boolean") {
+      throw new TypeError(`couplings[${i}].bidirectional must be a boolean.`);
+    }
+
+    const forwardKey = `${fromStringId}\0${toStringId}`;
+    const reverseKey = `${toStringId}\0${fromStringId}`;
+    if (seenDirectedPairs.has(forwardKey) || (bidirectional && seenDirectedPairs.has(reverseKey))) {
+      throw new Error(
+        `Duplicate coupling pair between "${fromStringId}" and "${toStringId}".`
+      );
+    }
+    seenDirectedPairs.add(forwardKey);
+    if (bidirectional) {
+      seenDirectedPairs.add(reverseKey);
+    }
+
+    normalized[i] = Object.freeze({
+      fromStringId,
+      toStringId,
+      factor,
+      bidirectional
+    });
+  }
+
+  return normalized;
+}
+
 function createLevelConfig({
   level,
   name,
   strings,
   shards,
+  couplings = [],
   evaluation
 }) {
+  const validatedCouplings = validateLevelCouplings(couplings, strings);
   return Object.freeze({
     level,
     name,
     strings: Object.freeze(strings.slice()),
     shards: Object.freeze(shards.slice()),
+    couplings: Object.freeze(validatedCouplings),
     evaluation: Object.freeze({
       contactPadding: evaluation.contactPadding,
       includeStatic: evaluation.includeStatic
@@ -272,6 +375,15 @@ function cloneShardDescriptor(shard) {
   return cloned;
 }
 
+function cloneCouplingDescriptor(coupling) {
+  return {
+    fromStringId: coupling.fromStringId,
+    toStringId: coupling.toStringId,
+    factor: coupling.factor,
+    bidirectional: coupling.bidirectional
+  };
+}
+
 function cloneLevelConfig(config) {
   return {
     level: config.level,
@@ -284,6 +396,7 @@ function cloneLevelConfig(config) {
       targets: str.targets.map(cloneTargetDescriptor)
     })),
     shards: config.shards.map(cloneShardDescriptor),
+    couplings: config.couplings.map(cloneCouplingDescriptor),
     evaluation: {
       contactPadding: config.evaluation.contactPadding,
       includeStatic: config.evaluation.includeStatic
@@ -498,6 +611,10 @@ export const LEVEL_CONFIGS = Object.freeze([
         visual: SHARD_VISUALS.STATIC_LEAD
       })
     ],
+    couplings: [
+      createCouplingDescriptor("l4-string-west", "l4-string-north-branch", 0.35, true),
+      createCouplingDescriptor("l4-string-west", "l4-string-south-branch", 0.35, true)
+    ],
     evaluation: {
       contactPadding: 3,
       includeStatic: false
@@ -583,6 +700,11 @@ export const LEVEL_CONFIGS = Object.freeze([
         visual: SHARD_VISUALS.GOLD,
         constraint: lineConstraint(510, 135, 260, 450, 28, 491)
       })
+    ],
+    couplings: [
+      createCouplingDescriptor("l5-string-horizontal", "l5-string-ascending", 0.32, true),
+      createCouplingDescriptor("l5-string-horizontal", "l5-string-descending", 0.32, true),
+      createCouplingDescriptor("l5-string-ascending", "l5-string-descending", 0.32, true)
     ],
     evaluation: {
       contactPadding: 2,
@@ -690,6 +812,10 @@ export const LEVEL_CONFIGS = Object.freeze([
         isStatic: true,
         visual: SHARD_VISUALS.STATIC_LEAD
       })
+    ],
+    couplings: [
+      createCouplingDescriptor("l6-string-reversed", "l6-string-vertical", 0.38, true),
+      createCouplingDescriptor("l6-string-vertical", "l6-string-baseline", 0.38, true)
     ],
     evaluation: {
       contactPadding: 2,
@@ -817,6 +943,14 @@ export const LEVEL_CONFIGS = Object.freeze([
         isStatic: true,
         visual: SHARD_VISUALS.STATIC_LEAD
       })
+    ],
+    couplings: [
+      createCouplingDescriptor("l7-string-horizontal", "l7-string-vertical", 0.2, true),
+      createCouplingDescriptor("l7-string-horizontal", "l7-string-diag-nw-se", 0.2, true),
+      createCouplingDescriptor("l7-string-horizontal", "l7-string-diag-sw-ne", 0.2, true),
+      createCouplingDescriptor("l7-string-vertical", "l7-string-diag-nw-se", 0.2, true),
+      createCouplingDescriptor("l7-string-vertical", "l7-string-diag-sw-ne", 0.2, true),
+      createCouplingDescriptor("l7-string-diag-nw-se", "l7-string-diag-sw-ne", 0.2, true)
     ],
     evaluation: {
       contactPadding: 0,

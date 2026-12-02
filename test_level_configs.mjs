@@ -17,7 +17,11 @@ import {
   createLineConstraint,
   createVerticalConstraint
 } from "./src/physics/constraints.js";
-import { LEVEL_CONFIGS, getLevelConfigForLevel } from "./src/levels/levelConfigs.js";
+import {
+  LEVEL_CONFIGS,
+  getLevelConfigForLevel,
+  validateLevelCouplings
+} from "./src/levels/levelConfigs.js";
 
 function buildConstraint(descriptor) {
   switch (descriptor.type) {
@@ -369,4 +373,168 @@ test("all dynamic shards define valid channel-aligned constraints while static s
   assert.equal(seenTypes.has("vertical"), true);
   assert.equal(seenTypes.has("line"), true);
   assert.equal(seenTypes.has("box"), true);
+});
+
+test("all seven levels define exact expected coupling graphs and immutable defensive copies", () => {
+  const expectedByLevel = {
+    1: [],
+    2: [],
+    3: [],
+    4: [
+      { fromStringId: "l4-string-west", toStringId: "l4-string-north-branch", factor: 0.35, bidirectional: true },
+      { fromStringId: "l4-string-west", toStringId: "l4-string-south-branch", factor: 0.35, bidirectional: true }
+    ],
+    5: [
+      { fromStringId: "l5-string-horizontal", toStringId: "l5-string-ascending", factor: 0.32, bidirectional: true },
+      { fromStringId: "l5-string-horizontal", toStringId: "l5-string-descending", factor: 0.32, bidirectional: true },
+      { fromStringId: "l5-string-ascending", toStringId: "l5-string-descending", factor: 0.32, bidirectional: true }
+    ],
+    6: [
+      { fromStringId: "l6-string-reversed", toStringId: "l6-string-vertical", factor: 0.38, bidirectional: true },
+      { fromStringId: "l6-string-vertical", toStringId: "l6-string-baseline", factor: 0.38, bidirectional: true }
+    ],
+    7: [
+      { fromStringId: "l7-string-horizontal", toStringId: "l7-string-vertical", factor: 0.2, bidirectional: true },
+      { fromStringId: "l7-string-horizontal", toStringId: "l7-string-diag-nw-se", factor: 0.2, bidirectional: true },
+      { fromStringId: "l7-string-horizontal", toStringId: "l7-string-diag-sw-ne", factor: 0.2, bidirectional: true },
+      { fromStringId: "l7-string-vertical", toStringId: "l7-string-diag-nw-se", factor: 0.2, bidirectional: true },
+      { fromStringId: "l7-string-vertical", toStringId: "l7-string-diag-sw-ne", factor: 0.2, bidirectional: true },
+      { fromStringId: "l7-string-diag-nw-se", toStringId: "l7-string-diag-sw-ne", factor: 0.2, bidirectional: true }
+    ]
+  };
+
+  for (let level = 1; level <= TOTAL_LEVELS; level += 1) {
+    const internal = LEVEL_CONFIGS[level - 1];
+    assert.equal(Object.isFrozen(internal.couplings), true);
+    for (const c of internal.couplings) {
+      assert.equal(Object.isFrozen(c), true);
+    }
+
+    const config = getLevelConfigForLevel(level);
+    assert.deepEqual(config.couplings, expectedByLevel[level]);
+
+    const stringIds = new Set(config.strings.map((s) => s.id));
+    for (const c of config.couplings) {
+      assert.equal(stringIds.has(c.fromStringId), true);
+      assert.equal(stringIds.has(c.toStringId), true);
+    }
+  }
+
+  // Defensive cloning against external mutation of couplings
+  const copyA = getLevelConfigForLevel(5);
+  copyA.couplings[0].factor = 0.99;
+  copyA.couplings[0].bidirectional = false;
+  copyA.couplings.push({
+    fromStringId: "l5-string-descending",
+    toStringId: "l5-string-horizontal",
+    factor: 0.5,
+    bidirectional: true
+  });
+
+  const copyB = getLevelConfigForLevel(5);
+  assert.deepEqual(copyB.couplings, expectedByLevel[5]);
+});
+
+test("validateLevelCouplings rejects invalid IDs, self-connections, duplicates, and invalid factors/directions", () => {
+  const sampleStrings = [{ id: "a" }, { id: "b" }, { id: "c" }];
+
+  // Invalid container/entry types
+  assert.throws(() => validateLevelCouplings("bad", sampleStrings), TypeError);
+  assert.throws(() => validateLevelCouplings([null], sampleStrings), TypeError);
+
+  // Unknown string IDs / cross-level string IDs
+  assert.throws(
+    () =>
+      validateLevelCouplings(
+        [{ fromStringId: "unknown", toStringId: "b", factor: 0.3, bidirectional: true }],
+        sampleStrings
+      ),
+    RangeError
+  );
+  assert.throws(
+    () =>
+      validateLevelCouplings(
+        [{ fromStringId: "a", toStringId: "l4-string-west", factor: 0.3, bidirectional: true }],
+        sampleStrings
+      ),
+    RangeError
+  );
+
+  // Self-connection
+  assert.throws(
+    () =>
+      validateLevelCouplings(
+        [{ fromStringId: "a", toStringId: "a", factor: 0.3, bidirectional: true }],
+        sampleStrings
+      ),
+    RangeError
+  );
+
+  // Exact duplicate and reversed duplicate of bidirectional pair
+  assert.throws(
+    () =>
+      validateLevelCouplings(
+        [
+          { fromStringId: "a", toStringId: "b", factor: 0.3, bidirectional: true },
+          { fromStringId: "a", toStringId: "b", factor: 0.3, bidirectional: true }
+        ],
+        sampleStrings
+      ),
+    Error
+  );
+  assert.throws(
+    () =>
+      validateLevelCouplings(
+        [
+          { fromStringId: "a", toStringId: "b", factor: 0.3, bidirectional: true },
+          { fromStringId: "b", toStringId: "a", factor: 0.3, bidirectional: true }
+        ],
+        sampleStrings
+      ),
+    Error
+  );
+
+  // Out-of-range and non-finite factors
+  assert.throws(
+    () =>
+      validateLevelCouplings(
+        [{ fromStringId: "a", toStringId: "b", factor: -0.01, bidirectional: true }],
+        sampleStrings
+      ),
+    RangeError
+  );
+  assert.throws(
+    () =>
+      validateLevelCouplings(
+        [{ fromStringId: "a", toStringId: "b", factor: 1.01, bidirectional: true }],
+        sampleStrings
+      ),
+    RangeError
+  );
+  assert.throws(
+    () =>
+      validateLevelCouplings(
+        [{ fromStringId: "a", toStringId: "b", factor: Number.NaN, bidirectional: true }],
+        sampleStrings
+      ),
+    TypeError
+  );
+  assert.throws(
+    () =>
+      validateLevelCouplings(
+        [{ fromStringId: "a", toStringId: "b", factor: "0.3", bidirectional: true }],
+        sampleStrings
+      ),
+    TypeError
+  );
+
+  // Invalid directionality value
+  assert.throws(
+    () =>
+      validateLevelCouplings(
+        [{ fromStringId: "a", toStringId: "b", factor: 0.3, bidirectional: "yes" }],
+        sampleStrings
+      ),
+    TypeError
+  );
 });
