@@ -4,6 +4,7 @@ import { createInputManager } from "./core/inputManager.js";
 import { createViewport } from "./render/viewport.js";
 import { createPhysicsWorld } from "./physics/physicsWorld.js";
 import { createShardManager } from "./entities/shardManager.js";
+import { createShardDragController } from "./entities/shardDragController.js";
 
 const STAINED_GLASS_PALETTE = [
   "rgba(196, 54, 88, 0.62)",
@@ -389,12 +390,16 @@ function bootstrap() {
   let stageRef = null;
   let loop = null;
   let inputManager = null;
+  let dragController = null;
   let syncControls = () => {};
   const viewport = createViewport();
 
   const stateMachine = createGameStateMachine({
     onChange: (snapshot) => {
       syncControls(snapshot);
+      if (dragController && snapshot.state !== GAME_STATES.PLAYING) {
+        dragController.reset();
+      }
     }
   });
 
@@ -406,6 +411,9 @@ function bootstrap() {
   const shardManager = createShardManager({ physicsWorld });
   stateMachine.runtime.shards = shardManager;
   stateMachine.registerResetHandler("shards", ({ runtime }) => {
+    if (dragController) {
+      dragController.reset();
+    }
     shardManager.clear();
     runtime.shards = shardManager;
   });
@@ -421,6 +429,9 @@ function bootstrap() {
       return;
     }
     stateMachine.runtime.elapsedTime += deltaTime;
+    if (dragController) {
+      dragController.update(deltaTime);
+    }
     physicsWorld.step(deltaTime);
   };
 
@@ -449,6 +460,12 @@ function bootstrap() {
   });
   inputManager.init();
 
+  dragController = createShardDragController({
+    shardManager,
+    inputManager,
+    viewport
+  });
+
   loop = createGameLoop({
     update,
     render
@@ -463,7 +480,8 @@ function bootstrap() {
     inputManager,
     viewport,
     physicsWorld,
-    shardManager
+    shardManager,
+    dragController
   };
 }
 
