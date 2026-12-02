@@ -3,6 +3,7 @@ import { createGameStateMachine, GAME_STATES } from "./core/gameState.js";
 import { createInputManager } from "./core/inputManager.js";
 import { createViewport } from "./render/viewport.js";
 import { createPhysicsWorld } from "./physics/physicsWorld.js";
+import { createConstraintRegistry } from "./physics/constraints.js";
 import { createShardManager } from "./entities/shardManager.js";
 import { createShardDragController } from "./entities/shardDragController.js";
 
@@ -408,6 +409,11 @@ function bootstrap() {
     physicsWorld.clear();
   });
 
+  const constraintRegistry = createConstraintRegistry();
+  stateMachine.registerResetHandler("constraints", () => {
+    constraintRegistry.clear();
+  });
+
   const shardManager = createShardManager({ physicsWorld });
   stateMachine.runtime.shards = shardManager;
   stateMachine.registerResetHandler("shards", ({ runtime }) => {
@@ -433,6 +439,7 @@ function bootstrap() {
       dragController.update(deltaTime);
     }
     physicsWorld.step(deltaTime);
+    constraintRegistry.applyAll();
   };
 
   /**
@@ -480,6 +487,7 @@ function bootstrap() {
     inputManager,
     viewport,
     physicsWorld,
+    constraintRegistry,
     shardManager,
     dragController
   };
