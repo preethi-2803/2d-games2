@@ -27,8 +27,20 @@
           <button id="btn-menu" type="button" class="control-btn">
             Return to Menu
           </button>
+          <button id="btn-mute" type="button" class="control-btn" aria-pressed="false">
+            Sound: On
+          </button>
         </nav>
       </header>
+
+      <div id="level-brief" class="level-brief" aria-live="polite">
+        <span id="brief-objective" class="brief-objective">
+          Calibrate stained-glass shards along monochord ratios to harmonize all 7 rose windows.
+        </span>
+        <span id="brief-controls" class="brief-controls">
+          Drag shards · R Restart · M Mute · Enter Continue
+        </span>
+      </div>
 
       <main class="stage-wrapper">
         <div id="game-stage" class="game-stage">
@@ -36,6 +48,20 @@
             id="game-canvas"
             aria-label="Kaleido Monochord rose-window calibration canvas"
           ></canvas>
+          <aside
+            id="tutorial-panel"
+            class="tutorial-panel"
+            aria-label="First-level tutorial"
+            hidden
+          >
+            <div class="tutorial-header">
+              <strong class="tutorial-title">Calibration Guide</strong>
+              <button id="btn-dismiss-tutorial" type="button" class="tutorial-close">
+                Got it
+              </button>
+            </div>
+            <ul id="tutorial-list" class="tutorial-list"></ul>
+          </aside>
         </div>
       </main>
     </div>

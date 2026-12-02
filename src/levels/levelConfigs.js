@@ -969,8 +969,8 @@ export const LEVEL_CONFIGS = Object.freeze([
       }),
       createCircleShardDescriptor({
         id: "l7-shard-6",
-        x: 484,
-        y: 516,
+        x: 796,
+        y: 204,
         radius: 14,
         mass: 1.1,
         linearDamping: 6.2,

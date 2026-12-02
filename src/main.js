@@ -25,6 +25,8 @@ import { createMonochordString } from "./entities/monochord.js";
 import { createMonochordSystem } from "./entities/monochordSystem.js";
 import { createResonanceSystem } from "./physics/resonanceSystem.js";
 import { createTideSystem, stepHarmonicIntegrity } from "./physics/tideSystem.js";
+import { createAudioEngine } from "./audio/audioEngine.js";
+import { TUTORIAL_ITEMS, buildHudViewModel } from "./ui/hudContent.js";
 
 /**
  * Draw a concise state-specific overlay banner on top of the rose-window environment.
@@ -33,26 +35,27 @@ import { createTideSystem, stepHarmonicIntegrity } from "./physics/tideSystem.js
  * @param {number} height
  * @param {{ state: string, level: number, totalLevels: number, attempt: number, runtime: { elapsedTime: number } }} snapshot
  */
-function drawStateOverlay(ctx, width, height, snapshot) {
+function drawStateOverlay(ctx, width, height, snapshot, hudModel = null) {
   const cx = width * 0.5;
   const cy = height * 0.5;
   const { state, level, totalLevels, attempt, runtime } = snapshot;
+  const model = hudModel || buildHudViewModel({ snapshot });
 
-  let heading = "";
-  let detail = "";
+  let heading = model.bannerHeading;
+  let detail = model.bannerDetail;
   let accent = "#e0be78";
 
   switch (state) {
     case GAME_STATES.MENU:
       heading = "KALEIDO MONOCHORD";
-      detail = `${totalLevels} Rose Windows · Press Start Game to begin`;
+      detail = `${totalLevels} Rose Windows · Press Start Game or Enter to begin`;
       accent = "#e0be78";
       break;
     case GAME_STATES.PLAYING: {
       const tide = runtime.tide;
       const integrity =
         typeof runtime.harmonicIntegrity === "number" ? runtime.harmonicIntegrity : 1;
-      const integrityPct = Math.round(Math.min(1, Math.max(0, integrity)) * 100);
+      const integrityPct = model.integrityPct;
       let tideLabel = "Calm";
       if (tide && tide.enabled) {
         const phaseLabel = String(tide.phase || "calm").toUpperCase();
@@ -60,8 +63,8 @@ function drawStateOverlay(ctx, width, height, snapshot) {
           ? `${phaseLabel} · REVERSING ${tide.secondsToReversal.toFixed(1)}s`
           : phaseLabel;
       }
-      heading = `LEVEL ${level} / ${totalLevels} · ${tideLabel}`;
-      detail = `Attempt ${attempt} · ${runtime.elapsedTime.toFixed(1)}s · Integrity ${integrityPct}%`;
+      heading = `LEVEL ${level} / ${totalLevels} · ${model.title} · ${tideLabel}`;
+      detail = `Targets ${model.matchedTargets}/${model.totalTargets} · Integrity ${integrityPct}% · ${(runtime.elapsedTime || 0).toFixed(1)}s`;
       accent = tide && tide.isWarning ? "#f0b060" : integrity < 0.35 ? "#f08a9d" : "#8cc6ff";
       break;
     }
@@ -69,13 +72,13 @@ function drawStateOverlay(ctx, width, height, snapshot) {
       heading = `LEVEL ${level} / ${totalLevels} HARMONIZED`;
       detail =
         level < totalLevels
-          ? "Continue to the next rose window"
-          : "Final rose window harmonized · Continue to complete campaign";
+          ? `Time ${(runtime.elapsedTime || 0).toFixed(1)}s · Integrity ${model.integrityPct}% · Continue to next window`
+          : `Final window harmonized in ${(runtime.elapsedTime || 0).toFixed(1)}s · Continue to complete`;
       accent = "#7be0be";
       break;
     case GAME_STATES.LOST:
       heading = `LEVEL ${level} / ${totalLevels} DISSONANCE`;
-      detail = "Press Restart to reset the current level";
+      detail = `Integrity depleted after ${(runtime.elapsedTime || 0).toFixed(1)}s (Attempt ${attempt}) · Press Restart or R`;
       accent = "#f08a9d";
       break;
     case GAME_STATES.CAMPAIGN_DONE:
@@ -225,12 +228,21 @@ function initCanvasStage(onStageResize, viewport = null) {
  * Wire basic header controls to the game state machine.
  * @param {ReturnType<typeof createGameStateMachine>} stateMachine
  */
-function initControls(stateMachine) {
+function initControls(
+  stateMachine,
+  { audioEngine = null, getHudModel = null, onDismissTutorial = null } = {}
+) {
   const statusEl = document.getElementById("state-status");
   const btnStart = document.getElementById("btn-start");
   const btnRestart = document.getElementById("btn-restart");
   const btnNext = document.getElementById("btn-next");
   const btnMenu = document.getElementById("btn-menu");
+  const btnMute = document.getElementById("btn-mute");
+  const briefObjective = document.getElementById("brief-objective");
+  const briefControls = document.getElementById("brief-controls");
+  const tutorialPanel = document.getElementById("tutorial-panel");
+  const tutorialList = document.getElementById("tutorial-list");
+  const btnDismissTutorial = document.getElementById("btn-dismiss-tutorial");
 
   if (
     !(statusEl instanceof HTMLElement) ||
@@ -242,25 +254,68 @@ function initControls(stateMachine) {
     throw new Error("Required state UI controls were not found.");
   }
 
+  if (tutorialList && typeof document.createElement === "function" && tutorialList.children?.length === 0) {
+    for (const item of TUTORIAL_ITEMS) {
+      const li = document.createElement("li");
+      const strong = document.createElement("strong");
+      strong.textContent = `${item.label}: `;
+      li.appendChild(strong);
+      li.appendChild(document.createTextNode(item.text));
+      tutorialList.appendChild(li);
+    }
+  }
+
+  const unlockAudio = () => {
+    if (audioEngine) {
+      audioEngine.unlock();
+    }
+  };
+
   btnStart.addEventListener("click", () => {
+    unlockAudio();
     stateMachine.startGame();
   });
   btnRestart.addEventListener("click", () => {
+    unlockAudio();
     stateMachine.restartCurrentLevel();
   });
   btnNext.addEventListener("click", () => {
+    unlockAudio();
     stateMachine.advanceFromWin();
   });
   btnMenu.addEventListener("click", () => {
+    unlockAudio();
     stateMachine.returnToMenu();
   });
 
+  if (btnMute instanceof HTMLButtonElement) {
+    btnMute.addEventListener("click", () => {
+      unlockAudio();
+      if (audioEngine) {
+        audioEngine.toggleMute();
+      }
+      syncControls(stateMachine.getSnapshot());
+    });
+  }
+
+  if (btnDismissTutorial instanceof HTMLButtonElement) {
+    btnDismissTutorial.addEventListener("click", () => {
+      unlockAudio();
+      if (typeof onDismissTutorial === "function") {
+        onDismissTutorial();
+      }
+      syncControls(stateMachine.getSnapshot());
+    });
+  }
+
   const syncControls = (snapshot) => {
     const { state, level, totalLevels } = snapshot;
+    const hudModel = typeof getHudModel === "function" ? getHudModel(snapshot) : null;
+    const titleSuffix = hudModel ? ` · ${hudModel.title}` : "";
     statusEl.textContent =
       state === GAME_STATES.MENU || state === GAME_STATES.CAMPAIGN_DONE
         ? `State: ${state}`
-        : `State: ${state} · Level ${level}/${totalLevels}`;
+        : `State: ${state} · Level ${level}/${totalLevels}${titleSuffix}`;
 
     const canStart = state === GAME_STATES.MENU;
     const canRestart = state === GAME_STATES.PLAYING || state === GAME_STATES.LOST;
@@ -280,7 +335,65 @@ function initControls(stateMachine) {
 
     btnMenu.hidden = !canReturnMenu;
     btnMenu.disabled = !canReturnMenu;
+
+    if (btnMute instanceof HTMLButtonElement && audioEngine) {
+      const muted = audioEngine.isMuted();
+      btnMute.textContent = muted ? "Sound: Muted" : "Sound: On";
+      btnMute.setAttribute("aria-pressed", muted ? "true" : "false");
+    }
+
+    if (briefObjective && hudModel) {
+      briefObjective.textContent =
+        state === GAME_STATES.MENU
+          ? "Calibrate stained-glass shards along monochord ratios to harmonize all 7 rose windows."
+          : state === GAME_STATES.CAMPAIGN_DONE
+            ? "All 7 rose windows harmonized. Return to Menu to replay."
+            : `${hudModel.objective} (${hudModel.hint})`;
+    }
+
+    if (briefControls && hudModel) {
+      briefControls.textContent = hudModel.controls;
+    }
+
+    if (tutorialPanel && hudModel) {
+      tutorialPanel.hidden = !hudModel.showTutorial;
+    }
   };
+
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("keydown", (event) => {
+      if (event.repeat) {
+        return;
+      }
+      const key = typeof event.key === "string" ? event.key.toLowerCase() : "";
+      if (key === "m") {
+        unlockAudio();
+        if (audioEngine) {
+          audioEngine.toggleMute();
+          syncControls(stateMachine.getSnapshot());
+        }
+      } else if (key === "r") {
+        if (
+          stateMachine.state === GAME_STATES.PLAYING ||
+          stateMachine.state === GAME_STATES.LOST
+        ) {
+          unlockAudio();
+          stateMachine.restartCurrentLevel();
+        }
+      } else if (key === "enter" || key === " ") {
+        if (stateMachine.state === GAME_STATES.MENU) {
+          unlockAudio();
+          stateMachine.startGame();
+        } else if (stateMachine.state === GAME_STATES.WON) {
+          unlockAudio();
+          stateMachine.advanceFromWin();
+        } else if (stateMachine.state === GAME_STATES.CAMPAIGN_DONE) {
+          unlockAudio();
+          stateMachine.returnToMenu();
+        }
+      }
+    });
+  }
 
   syncControls(stateMachine.getSnapshot());
   return syncControls;
@@ -434,26 +547,54 @@ export function bootstrap() {
   let applyLevelConfig = () => {};
   const resonanceSystem = createResonanceSystem();
   const tideSystem = createTideSystem();
+  const audioEngine = createAudioEngine();
+  let tutorialDismissed = false;
+  let activeLevelConfig = null;
+  let prevDraggedShardId = null;
+  let wasResonant = false;
+  let prevState = GAME_STATES.MENU;
+
+  const getHudModel = (snapshot) =>
+    buildHudViewModel({
+      snapshot,
+      levelConfig: activeLevelConfig,
+      evaluationState: evaluationTracker.state,
+      audioState: audioEngine.getState(),
+      tutorialDismissed
+    });
 
   const stateMachine = createGameStateMachine({
     onChange: (snapshot) => {
       syncControls(snapshot);
       syncEnvironmentLayout(snapshot);
       if (snapshot.state === GAME_STATES.PLAYING) {
+        if (prevState === GAME_STATES.PLAYING) {
+          audioEngine.stopAll();
+        }
         applyLevelConfig(snapshot.level);
+        syncControls(stateMachine.getSnapshot());
       } else {
         if (dragController) {
           dragController.reset();
         }
-        if (snapshot.state === GAME_STATES.MENU) {
+        prevDraggedShardId = null;
+        wasResonant = false;
+        if (snapshot.state === GAME_STATES.WON) {
+          audioEngine.playWin();
+        } else if (snapshot.state === GAME_STATES.LOST) {
+          audioEngine.playLose();
+        } else if (snapshot.state === GAME_STATES.MENU) {
+          audioEngine.stopAll();
           resonanceSystem.clear();
           tideSystem.clear();
+          activeLevelConfig = null;
           stateMachine.runtime.resonance = resonanceSystem.getSnapshot();
           stateMachine.runtime.tide = tideSystem.getSnapshot();
           stateMachine.runtime.tidePhase = 0;
           stateMachine.runtime.harmonicIntegrity = 1;
         }
       }
+      prevState = snapshot.state;
     }
   });
 
@@ -520,9 +661,12 @@ export function bootstrap() {
 
   applyLevelConfig = (level) => {
     const config = getLevelConfigForLevel(level);
+    activeLevelConfig = config;
     evaluationTracker.reset();
     sustainTimer = 0;
     dissonanceHoldTimer = 0;
+    prevDraggedShardId = null;
+    wasResonant = false;
     stateMachine.runtime.sustainTime = 0;
     stateMachine.runtime.harmonicIntegrity = 1;
     stateMachine.runtime.tidePhase = 0;
@@ -566,7 +710,13 @@ export function bootstrap() {
     return config;
   };
 
-  syncControls = initControls(stateMachine);
+  syncControls = initControls(stateMachine, {
+    audioEngine,
+    getHudModel,
+    onDismissTutorial: () => {
+      tutorialDismissed = true;
+    }
+  });
 
   /**
    * Advance gameplay runtime only while in PLAYING state.
@@ -577,13 +727,40 @@ export function bootstrap() {
       return;
     }
     stateMachine.runtime.elapsedTime += deltaTime;
+    if (inputManager && inputManager.isPointerDown(0)) {
+      audioEngine.unlock();
+    }
     if (dragController) {
       dragController.update(deltaTime);
+      const nextDraggedId = dragController.draggedShard ? dragController.draggedShard.id : null;
+      if (!prevDraggedShardId && nextDraggedId) {
+        audioEngine.playGrab();
+      } else if (prevDraggedShardId && !nextDraggedId) {
+        const releasedShard = shardManager.getShard(prevDraggedShardId);
+        const vel = releasedShard ? releasedShard.body.velocity : { x: 0, y: 0 };
+        audioEngine.playRelease(Math.hypot(vel.x, vel.y));
+      }
+      prevDraggedShardId = nextDraggedId;
     }
     const tideSnapshot = tideSystem.update(deltaTime, shardManager);
     stateMachine.runtime.tide = tideSnapshot;
     stateMachine.runtime.tidePhase = tideSnapshot.cycleProgress;
     const stepResult = physicsWorld.step(deltaTime);
+    if (stepResult.collisions.length > 0) {
+      let maxSpeed = 0;
+      for (let i = 0; i < stepResult.collisions.length; i += 1) {
+        const c = stepResult.collisions[i];
+        const dvx = c.bodyA.velocity.x - c.bodyB.velocity.x;
+        const dvy = c.bodyA.velocity.y - c.bodyB.velocity.y;
+        const rel = Math.hypot(dvx, dvy);
+        if (rel > maxSpeed) {
+          maxSpeed = rel;
+        }
+      }
+      if (maxSpeed > 15) {
+        audioEngine.playCollision(Math.min(1, maxSpeed / 260));
+      }
+    }
     const constraintResult = constraintRegistry.applyAll();
     const evaluationResult = monochordSystem.evaluate(
       shardManager,
@@ -600,6 +777,17 @@ export function bootstrap() {
     });
 
     const soundboard = resonanceSystem.getSoundboardState();
+    if (evaluationTracker.state.newlyMatchedTargetIds.length > 0) {
+      audioEngine.playTargetMatched(evaluationTracker.state.matchedTargets, soundboard.resonance);
+    }
+    if (!wasResonant && soundboard.isResonant) {
+      audioEngine.playResonanceCue({
+        resonance: soundboard.resonance,
+        dissonance: soundboard.dissonance
+      });
+    }
+    wasResonant = Boolean(soundboard.isResonant);
+
     const integrityStep = stepHarmonicIntegrity({
       integrity: stateMachine.runtime.harmonicIntegrity,
       dissonanceHoldTime: dissonanceHoldTimer,
@@ -647,7 +835,8 @@ export function bootstrap() {
       tideState: stateMachine.runtime.tide
     });
     viewport.applyScreenTransform(stageRef.ctx);
-    drawStateOverlay(stageRef.ctx, width, height, stateMachine.getSnapshot());
+    const snapshot = stateMachine.getSnapshot();
+    drawStateOverlay(stageRef.ctx, width, height, snapshot, getHudModel(snapshot));
   };
 
   stageRef = initCanvasStage(() => {
@@ -688,6 +877,8 @@ export function bootstrap() {
     monochordSystem,
     evaluationState: evaluationTracker.state,
     resonanceSystem,
+    audioEngine,
+    getHudModel: () => getHudModel(stateMachine.getSnapshot()),
     get resonanceState() {
       return stateMachine.runtime.resonance;
     }
