@@ -6,6 +6,7 @@ import { createPhysicsWorld } from "./physics/physicsWorld.js";
 import { createConstraintRegistry } from "./physics/constraints.js";
 import { createShardManager } from "./entities/shardManager.js";
 import { createShardDragController } from "./entities/shardDragController.js";
+import { createMonochordSystem } from "./entities/monochordSystem.js";
 
 const STAINED_GLASS_PALETTE = [
   "rgba(196, 54, 88, 0.62)",
@@ -424,6 +425,13 @@ function bootstrap() {
     runtime.shards = shardManager;
   });
 
+  const monochordSystem = createMonochordSystem();
+  stateMachine.runtime.monochord = monochordSystem;
+  stateMachine.registerResetHandler("monochord", ({ runtime }) => {
+    monochordSystem.clear();
+    runtime.monochord = monochordSystem;
+  });
+
   syncControls = initControls(stateMachine);
 
   /**
@@ -489,7 +497,8 @@ function bootstrap() {
     physicsWorld,
     constraintRegistry,
     shardManager,
-    dragController
+    dragController,
+    monochordSystem
   };
 }
 
