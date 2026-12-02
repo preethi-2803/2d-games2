@@ -6,6 +6,7 @@ import {
   DEFAULT_ROSE_WINDOW_LAYOUT,
   createRoseWindowRenderer
 } from "./render/roseWindowRenderer.js";
+import { createGameplayRenderer } from "./render/gameplayRenderer.js";
 import { getRoseWindowLayoutForLevel } from "./levels/roseWindowLayouts.js";
 import { getLevelConfigForLevel } from "./levels/levelConfigs.js";
 import { createPhysicsWorld } from "./physics/physicsWorld.js";
@@ -380,6 +381,7 @@ export function bootstrap() {
   let syncControls = () => {};
   const viewport = createViewport();
   const roseWindowRenderer = createRoseWindowRenderer();
+  const gameplayRenderer = createGameplayRenderer();
   let activeLayoutKey = "default";
 
   const syncEnvironmentLayout = (snapshot) => {
@@ -440,6 +442,7 @@ export function bootstrap() {
   stateMachine.runtime.evaluation = evaluationTracker.state;
   stateMachine.registerResetHandler("monochord", ({ runtime }) => {
     monochordSystem.clear();
+    gameplayRenderer.clearCache();
     evaluationTracker.reset();
     activeEvaluationOptions.contactPadding = 0;
     activeEvaluationOptions.includeStatic = true;
@@ -517,6 +520,11 @@ export function bootstrap() {
     }
     const { width, height } = stageRef.syncSize();
     roseWindowRenderer.render(stageRef.ctx, viewport);
+    gameplayRenderer.render(stageRef.ctx, viewport, {
+      shardManager,
+      monochordSystem,
+      evaluationState: evaluationTracker.state
+    });
     viewport.applyScreenTransform(stageRef.ctx);
     drawStateOverlay(stageRef.ctx, width, height, stateMachine.getSnapshot());
   };
@@ -551,6 +559,7 @@ export function bootstrap() {
     inputManager,
     viewport,
     roseWindowRenderer,
+    gameplayRenderer,
     physicsWorld,
     constraintRegistry,
     shardManager,
