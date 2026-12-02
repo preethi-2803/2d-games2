@@ -2,153 +2,15 @@ import { createGameLoop } from "./core/gameLoop.js";
 import { createGameStateMachine, GAME_STATES } from "./core/gameState.js";
 import { createInputManager } from "./core/inputManager.js";
 import { createViewport } from "./render/viewport.js";
+import { createRoseWindowRenderer } from "./render/roseWindowRenderer.js";
 import { createPhysicsWorld } from "./physics/physicsWorld.js";
 import { createConstraintRegistry } from "./physics/constraints.js";
 import { createShardManager } from "./entities/shardManager.js";
 import { createShardDragController } from "./entities/shardDragController.js";
 import { createMonochordSystem } from "./entities/monochordSystem.js";
 
-const STAINED_GLASS_PALETTE = [
-  "rgba(196, 54, 88, 0.62)",
-  "rgba(54, 118, 206, 0.62)",
-  "rgba(222, 178, 86, 0.62)",
-  "rgba(42, 152, 126, 0.62)",
-  "rgba(142, 82, 194, 0.62)",
-  "rgba(208, 104, 64, 0.62)"
-];
-
-const LEAD_STROKE = "rgba(224, 190, 120, 0.72)";
-const LEAD_DARK = "#0c0e16";
-
 /**
- * Draw a static cathedral rose-window calibration frame to verify Canvas
- * coordinates, aspect ratio, and device-pixel-ratio scaling.
- * @param {CanvasRenderingContext2D} ctx
- * @param {number} width CSS pixel width of the canvas
- * @param {number} height CSS pixel height of the canvas
- * @param {number} dpr Current device pixel ratio
- */
-function drawCalibrationFrame(ctx, width, height, dpr) {
-  const cx = width * 0.5;
-  const cy = height * 0.5;
-  const minDim = Math.min(width, height);
-  const outerRadius = Math.max(24, minDim * 0.36);
-
-  ctx.clearRect(0, 0, width, height);
-
-  // Subtle cathedral backdrop glow
-  const backdrop = ctx.createRadialGradient(
-    cx,
-    cy,
-    outerRadius * 0.08,
-    cx,
-    cy,
-    Math.max(width, height) * 0.65
-  );
-  backdrop.addColorStop(0, "rgba(38, 52, 88, 0.34)");
-  backdrop.addColorStop(0.55, "rgba(15, 20, 34, 0.78)");
-  backdrop.addColorStop(1, "rgba(7, 9, 15, 1)");
-  ctx.fillStyle = backdrop;
-  ctx.fillRect(0, 0, width, height);
-
-  // Outer stained-glass petal ring (12 sectors)
-  const sectors = 12;
-  const step = (Math.PI * 2) / sectors;
-  const innerRing = outerRadius * 0.42;
-
-  for (let i = 0; i < sectors; i += 1) {
-    const startAngle = i * step - Math.PI / 2;
-    const endAngle = startAngle + step;
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, outerRadius, startAngle, endAngle);
-    ctx.arc(cx, cy, innerRing, endAngle, startAngle, true);
-    ctx.closePath();
-
-    ctx.fillStyle = STAINED_GLASS_PALETTE[i % STAINED_GLASS_PALETTE.length];
-    ctx.fill();
-
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = LEAD_DARK;
-    ctx.stroke();
-  }
-
-  // Concentric rose-window leadwork rings
-  const ringFactors = [1.06, 1, 0.72, 0.42, 0.16];
-  for (const factor of ringFactors) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, outerRadius * factor, 0, Math.PI * 2);
-    ctx.lineWidth = factor === 1 ? 2.5 : 1.25;
-    ctx.strokeStyle = factor === 1.06 ? "rgba(224, 190, 120, 0.3)" : LEAD_STROKE;
-    ctx.stroke();
-  }
-
-  // Radial symmetry spokes
-  ctx.lineWidth = 1.2;
-  ctx.strokeStyle = LEAD_STROKE;
-  for (let i = 0; i < sectors; i += 1) {
-    const angle = i * step - Math.PI / 2;
-    ctx.beginPath();
-    ctx.moveTo(
-      cx + Math.cos(angle) * (outerRadius * 0.16),
-      cy + Math.sin(angle) * (outerRadius * 0.16)
-    );
-    ctx.lineTo(cx + Math.cos(angle) * outerRadius, cy + Math.sin(angle) * outerRadius);
-    ctx.stroke();
-  }
-
-  // Static horizontal calibration reference line
-  const chordHalfSpan = outerRadius * 1.18;
-  ctx.beginPath();
-  ctx.moveTo(cx - chordHalfSpan, cy);
-  ctx.lineTo(cx + chordHalfSpan, cy);
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = "rgba(242, 236, 225, 0.75)";
-  ctx.stroke();
-
-  // Static calibration markers along the reference axis
-  const nodeOffsets = [-1, -0.5, 0, 0.5, 1];
-  for (const offset of nodeOffsets) {
-    const nx = cx + chordHalfSpan * offset;
-    ctx.beginPath();
-    ctx.arc(nx, cy, offset === 0 ? 4.5 : 3, 0, Math.PI * 2);
-    ctx.fillStyle = offset === 0 ? "#e0be78" : "#f2ece1";
-    ctx.fill();
-  }
-
-  // Corner registration ticks
-  const inset = 18;
-  const tickLen = 14;
-  ctx.strokeStyle = "rgba(224, 190, 120, 0.45)";
-  ctx.lineWidth = 1.25;
-  const corners = [
-    [inset, inset, 1, 1],
-    [width - inset, inset, -1, 1],
-    [inset, height - inset, 1, -1],
-    [width - inset, height - inset, -1, -1]
-  ];
-  for (const [x, y, dx, dy] of corners) {
-    ctx.beginPath();
-    ctx.moveTo(x, y + dy * tickLen);
-    ctx.lineTo(x, y);
-    ctx.lineTo(x + dx * tickLen, y);
-    ctx.stroke();
-  }
-
-  // Subtle calibration readout
-  ctx.font = "12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-  ctx.fillStyle = "rgba(242, 236, 225, 0.65)";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "bottom";
-  ctx.fillText(
-    `CALIBRATION FRAME · ${Math.round(width)}×${Math.round(height)} CSS px @ ${dpr.toFixed(2)}x DPR`,
-    cx,
-    height - 14
-  );
-}
-
-/**
- * Draw a concise state-specific overlay banner on top of the calibration backdrop.
+ * Draw a concise state-specific overlay banner on top of the rose-window environment.
  * @param {CanvasRenderingContext2D} ctx
  * @param {number} width
  * @param {number} height
@@ -395,6 +257,7 @@ function bootstrap() {
   let dragController = null;
   let syncControls = () => {};
   const viewport = createViewport();
+  const roseWindowRenderer = createRoseWindowRenderer();
 
   const stateMachine = createGameStateMachine({
     onChange: (snapshot) => {
@@ -459,9 +322,9 @@ function bootstrap() {
     if (!stageRef) {
       return;
     }
-    const { width, height, dpr } = stageRef.syncSize();
+    const { width, height } = stageRef.syncSize();
+    roseWindowRenderer.render(stageRef.ctx, viewport);
     viewport.applyScreenTransform(stageRef.ctx);
-    drawCalibrationFrame(stageRef.ctx, width, height, dpr);
     drawStateOverlay(stageRef.ctx, width, height, stateMachine.getSnapshot());
   };
 
@@ -494,6 +357,7 @@ function bootstrap() {
     loop,
     inputManager,
     viewport,
+    roseWindowRenderer,
     physicsWorld,
     constraintRegistry,
     shardManager,
