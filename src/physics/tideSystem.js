@@ -297,7 +297,11 @@ export function createTideSystem(initialConfig = { enabled: false }) {
     return computeState();
   };
 
-  const update = (deltaTime, shardsOrManager = null) => {
+  const update = (
+    deltaTime,
+    shardsOrManager = null,
+    { matchedShardIds = null, matchedAttenuation = 0.08 } = {}
+  ) => {
     if (typeof deltaTime !== "number" || !Number.isFinite(deltaTime) || deltaTime <= 0) {
       throw new RangeError("tideSystem.update requires a positive finite deltaTime in seconds.");
     }
@@ -316,9 +320,11 @@ export function createTideSystem(initialConfig = { enabled: false }) {
         if (!shard || !shard.body || shard.body.isStatic) {
           continue;
         }
+        const scale =
+          matchedShardIds && matchedShardIds.has(shard.id) ? matchedAttenuation : 1;
         shard.body.applyForce({
-          x: accelX * shard.body.mass,
-          y: accelY * shard.body.mass
+          x: accelX * shard.body.mass * scale,
+          y: accelY * shard.body.mass * scale
         });
       }
     }

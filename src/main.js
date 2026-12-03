@@ -553,6 +553,7 @@ export function bootstrap() {
   let prevDraggedShardId = null;
   let wasResonant = false;
   let prevState = GAME_STATES.MENU;
+  const matchedShardIds = new Set();
 
   const getHudModel = (snapshot) =>
     buildHudViewModel({
@@ -667,6 +668,7 @@ export function bootstrap() {
     dissonanceHoldTimer = 0;
     prevDraggedShardId = null;
     wasResonant = false;
+    matchedShardIds.clear();
     stateMachine.runtime.sustainTime = 0;
     stateMachine.runtime.harmonicIntegrity = 1;
     stateMachine.runtime.tidePhase = 0;
@@ -742,7 +744,7 @@ export function bootstrap() {
       }
       prevDraggedShardId = nextDraggedId;
     }
-    const tideSnapshot = tideSystem.update(deltaTime, shardManager);
+    const tideSnapshot = tideSystem.update(deltaTime, shardManager, { matchedShardIds });
     stateMachine.runtime.tide = tideSnapshot;
     stateMachine.runtime.tidePhase = tideSnapshot.cycleProgress;
     const stepResult = physicsWorld.step(deltaTime);
@@ -767,6 +769,15 @@ export function bootstrap() {
       activeEvaluationOptions
     );
     evaluationTracker.record(evaluationResult);
+    matchedShardIds.clear();
+    for (let i = 0; i < evaluationResult.strings.length; i += 1) {
+      const targets = evaluationResult.strings[i].targets;
+      for (let j = 0; j < targets.length; j += 1) {
+        if (targets[j].matched && targets[j].shardId) {
+          matchedShardIds.add(targets[j].shardId);
+        }
+      }
+    }
     stateMachine.runtime.resonance = resonanceSystem.update(deltaTime, {
       shardsOrManager: shardManager,
       evaluationResult,
